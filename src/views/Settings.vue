@@ -1,0 +1,628 @@
+<template>
+  <div>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">系统设置</h1>
+        <p class="page-desc">外观主题、Logo、导出模板、数据源、备份与版本更新都在这里。</p>
+      </div>
+    </div>
+
+    <el-tabs v-model="tab" class="settings-tabs">
+      <!-- 外观 -->
+      <el-tab-pane label="外观与品牌" name="theme">
+        <div class="card">
+          <div class="card-head"><div class="card-title">主题模式</div></div>
+          <div class="card-body">
+            <el-radio-group v-model="themeForm.theme" @change="previewTheme">
+              <el-radio-button value="auto">跟随系统</el-radio-button>
+              <el-radio-button value="light">浅色</el-radio-button>
+              <el-radio-button value="dark">深色</el-radio-button>
+            </el-radio-group>
+            <div class="tiny muted" style="margin-top: 8px">
+              选择「跟随系统」时会随操作系统的日夜模式自动切换，无需手动操作。
+            </div>
+
+            <el-divider />
+
+            <div class="form-grid" style="max-width: 640px">
+              <el-form-item label="系统名称">
+                <el-input v-model="themeForm.title" placeholder="LowCode Studio" @change="previewTheme" />
+              </el-form-item>
+              <el-form-item label="品牌主色">
+                <div class="row">
+                  <el-color-picker v-model="themeForm.accent" @change="previewTheme" />
+                  <span class="mono tiny muted">{{ themeForm.accent }}</span>
+                </div>
+              </el-form-item>
+            </div>
+            <el-form-item label="登录页副标题" style="max-width: 640px">
+              <el-input v-model="themeForm.loginSubtitle" placeholder="元数据驱动低代码平台" />
+            </el-form-item>
+            <el-form-item label="Logo（建议 1:1，透明 PNG）">
+              <div class="row" style="gap: 14px">
+                <FileUploader v-model="themeForm.logo" type="image" />
+                <div class="tiny muted">不上传则使用内置字母标识</div>
+              </div>
+            </el-form-item>
+            <el-button type="primary" :loading="savingTheme" @click="saveTheme">保存外观设置</el-button>
+          </div>
+        </div>
+      </el-tab-pane>
+
+      <!-- 导出模板 -->
+      <el-tab-pane label="导出模板" name="templates">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">导出模板 <span class="card-sub">定制列、标题、页脚与文件名</span></div>
+            <el-button type="primary" size="small" @click="openTemplate(null)">
+              <el-icon style="margin-right: 3px"><Plus /></el-icon>新建模板
+            </el-button>
+          </div>
+          <el-table :data="templates" style="width: 100%">
+            <el-table-column prop="name" label="模板名称" min-width="160" />
+            <el-table-column label="数据表" width="170">
+              <template #default="{ row }">
+                <span class="mono tiny">{{ row.collection_name }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="内容" min-width="220">
+              <template #default="{ row }">
+                <span class="tiny muted">
+                  {{ (row.config.columns || []).length }} 列
+                  <template v-if="row.config.title"> · 标题「{{ row.config.title }}」</template>
+                  <template v-if="row.config.footer"> · 含页脚</template>
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="140" align="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="openTemplate(row)">编辑</el-button>
+                <el-button link type="danger" size="small" @click="removeTemplate(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <el-dialog v-model="tmplDlg" :title="editingTemplate ? '编辑导出模板' : '新建导出模板'" width="640px">
+          <el-form label-position="top">
+            <div class="form-grid">
+              <el-form-item label="模板名称" required>
+                <el-input v-model="tmplForm.name" placeholder="例如：客户外发名单" />
+              </el-form-item>
+              <el-form-item label="数据表" required>
+                <el-select v-model="tmplForm.collection_name" style="width: 100%" @change="onTmplCollection">
+                  <el-option v-for="c in collections" :key="c.name" :label="`${c.title}（${c.name}）`" :value="c.name" />
+                </el-select>
+              </el-form-item>
+            </div>
+            <div class="form-grid">
+              <el-form-item label="标题行（可选）"><el-input v-model="tmplForm.title" placeholder="客户名单" /></el-form-item>
+              <el-form-item label="文件名（可选）"><el-input v-model="tmplForm.fileName" placeholder="客户外发名单" /></el-form-item>
+            </div>
+            <el-form-item label="副标题（可选）"><el-input v-model="tmplForm.subtitle" placeholder="仅用于对外沟通" /></el-form-item>
+            <el-form-item label="页脚（可选）"><el-input v-model="tmplForm.footer" placeholder="本表由系统自动生成" /></el-form-item>
+            <el-form-item label="导出列（勾选并调整顺序）">
+              <div style="width: 100%">
+                <div v-for="(c, i) in tmplForm.columns" :key="c.field" class="tmpl-col">
+                  <el-checkbox v-model="c.checked" />
+                  <span class="grow">{{ c.title }}</span>
+                  <el-input v-model="c.header" size="small" placeholder="表头" style="width: 160px" />
+                  <el-button link :disabled="i === 0" @click="moveTmplCol(i, -1)"><el-icon><Top /></el-icon></el-button>
+                  <el-button link :disabled="i === tmplForm.columns.length - 1" @click="moveTmplCol(i, 1)">
+                    <el-icon><Bottom /></el-icon>
+                  </el-button>
+                </div>
+                <div v-if="!tmplForm.columns.length" class="tiny muted">请先选择数据表</div>
+              </div>
+            </el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button @click="tmplDlg = false">取消</el-button>
+            <el-button type="primary" @click="saveTemplate">保存</el-button>
+          </template>
+        </el-dialog>
+      </el-tab-pane>
+
+      <!-- 数据源 -->
+      <el-tab-pane label="数据源" name="datasource">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="元数据固定存本地 SQLite；业务数据可以放到 MySQL / Oracle。切换后新建的数据表才会使用该数据源。"
+          style="margin-bottom: 14px"
+        />
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">数据源列表</div>
+            <el-button type="primary" size="small" @click="openDs(null)">
+              <el-icon style="margin-right: 3px"><Plus /></el-icon>新增数据源
+            </el-button>
+          </div>
+          <el-table :data="datasources" style="width: 100%">
+            <el-table-column label="名称" min-width="180">
+              <template #default="{ row }">
+                <div style="font-weight: 550">{{ row.title }}</div>
+                <div class="tiny mono muted">{{ row.name }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="类型" width="120">
+              <template #default="{ row }">
+                <el-tag size="small" effect="plain">{{ row.type.toUpperCase() }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="连接信息" min-width="240">
+              <template #default="{ row }">
+                <span class="tiny mono muted">
+                  {{ row.type === 'sqlite' ? row.config.file || '默认本地库' : `${row.config.host || ''}:${row.config.port || ''}/${row.config.database || ''}` }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="230" align="right">
+              <template #default="{ row }">
+                <el-button link size="small" @click="testDs(row)">测试连接</el-button>
+                <el-button link type="primary" size="small" @click="openDs(row)">编辑</el-button>
+                <el-button link type="danger" size="small" :disabled="row.name === 'default'" @click="removeDs(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+
+        <el-dialog v-model="dsDlg" :title="editingDs ? '编辑数据源' : '新增数据源'" width="520px">
+          <el-form label-position="top">
+            <div class="form-grid">
+              <el-form-item label="标识" required>
+                <el-input v-model="dsForm.name" :disabled="!!editingDs" placeholder="mysql_main" class="mono" />
+              </el-form-item>
+              <el-form-item label="显示名称">
+                <el-input v-model="dsForm.title" placeholder="生产库" />
+              </el-form-item>
+            </div>
+            <el-form-item label="类型">
+              <el-radio-group v-model="dsForm.type">
+                <el-radio-button value="sqlite">SQLite</el-radio-button>
+                <el-radio-button value="mysql">MySQL</el-radio-button>
+                <el-radio-button value="oracle">Oracle</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
+            <template v-if="dsForm.type === 'sqlite'">
+              <el-form-item label="数据库文件路径（留空使用内置库）">
+                <el-input v-model="dsForm.config.file" placeholder="data/other.db" class="mono" />
+              </el-form-item>
+            </template>
+            <template v-if="dsForm.type === 'mysql'">
+              <div class="form-grid">
+                <el-form-item label="主机"><el-input v-model="dsForm.config.host" placeholder="127.0.0.1" /></el-form-item>
+                <el-form-item label="端口"><el-input v-model="dsForm.config.port" placeholder="3306" /></el-form-item>
+              </div>
+              <div class="form-grid">
+                <el-form-item label="用户"><el-input v-model="dsForm.config.user" /></el-form-item>
+                <el-form-item label="密码"><el-input v-model="dsForm.config.password" type="password" show-password /></el-form-item>
+              </div>
+              <el-form-item label="数据库名"><el-input v-model="dsForm.config.database" /></el-form-item>
+            </template>
+            <template v-if="dsForm.type === 'oracle'">
+              <el-form-item label="连接串 connectString">
+                <el-input v-model="dsForm.config.connectString" placeholder="127.0.0.1:1521/ORCLPDB1" class="mono" />
+              </el-form-item>
+              <div class="form-grid">
+                <el-form-item label="用户"><el-input v-model="dsForm.config.user" /></el-form-item>
+                <el-form-item label="密码"><el-input v-model="dsForm.config.password" type="password" show-password /></el-form-item>
+              </div>
+            </template>
+            <el-alert
+              v-if="dsForm.type !== 'sqlite'"
+              type="warning"
+              :closable="false"
+              show-icon
+              :title="`需要先安装驱动：npm i ${dsForm.type === 'mysql' ? 'mysql2' : 'oracledb'}（本机未安装时会提示）`"
+            />
+          </el-form>
+          <template #footer>
+            <el-button @click="dsDlg = false">取消</el-button>
+            <el-button :loading="dsTesting" @click="testDsForm">测试连接</el-button>
+            <el-button type="primary" @click="saveDs">保存</el-button>
+          </template>
+        </el-dialog>
+      </el-tab-pane>
+
+      <!-- 备份 -->
+      <el-tab-pane label="备份与恢复" name="backup">
+        <div class="backup-grid">
+          <div class="card">
+            <div class="card-head"><div class="card-title"><el-icon><Download /></el-icon>导出整站备份</div></div>
+            <div class="card-body">
+              <p class="tiny" style="color: var(--text-2); line-height: 1.8">
+                导出全部元数据（数据表、字段、页面、区块、自动化、导出模板、用户、设置）与所有业务记录，生成一个 JSON 文件。
+              </p>
+              <el-button type="primary" @click="downloadBackup">下载备份文件</el-button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="card-title"><el-icon><Upload /></el-icon>导入备份</div></div>
+            <div class="card-body">
+              <p class="tiny" style="color: var(--text-2); line-height: 1.8">
+                导入会<strong style="color: #f56c6c">清空现有数据表与页面配置</strong>，再按备份文件重建。建议先导出当前备份。
+              </p>
+              <input ref="fileInput" type="file" accept="application/json,.json" style="display: none" @change="onImportFile" />
+              <el-button type="danger" plain @click="fileInput?.click()">选择备份文件并导入</el-button>
+              <div v-if="importResult" class="tiny" style="margin-top: 10px; color: #67c23a">{{ importResult }}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top: 16px">
+          <div class="card-head">
+            <div class="card-title">分享链接 <span class="card-sub">只读、可设有效期</span></div>
+          </div>
+          <el-table :data="shares" style="width: 100%">
+            <el-table-column label="页面" min-width="150">
+              <template #default="{ row }">{{ row.page_title || `#${row.page_id}` }}</template>
+            </el-table-column>
+            <el-table-column label="有效期" width="200">
+              <template #default="{ row }">
+                <span class="tiny" :style="{ color: row.expired ? '#f56c6c' : '' }">
+                  {{ row.expires_at || '永久有效' }}{{ row.expired ? '（已过期）' : '' }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="created_by" label="创建人" width="120" />
+            <el-table-column label="操作" width="180" align="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" :disabled="row.expired" @click="copyShare(row)">复制链接</el-button>
+                <el-button link type="danger" size="small" @click="removeShare(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-tab-pane>
+
+      <!-- 版本 -->
+      <el-tab-pane label="版本与更新" name="about">
+        <div class="backup-grid">
+          <div class="card">
+            <div class="card-head"><div class="card-title">当前版本</div></div>
+            <div class="card-body">
+              <div class="info-row"><span>版本号</span><b class="mono">v{{ info.version }}</b></div>
+              <div class="info-row"><span>Node</span><span class="mono tiny">{{ info.node }}</span></div>
+              <div class="info-row"><span>平台</span><span class="mono tiny">{{ info.platform }}</span></div>
+              <div class="info-row"><span>数据库</span><span class="mono tiny" style="word-break: break-all">{{ info.dbFile }}</span></div>
+              <div class="info-row"><span>当前提交</span><span class="mono tiny">{{ info.commit || '未初始化为 Git 仓库' }}</span></div>
+              <div class="info-row"><span>远程仓库</span>
+                <a :href="info.repository" target="_blank" class="tiny" style="word-break: break-all">{{ info.repository }}</a>
+              </div>
+              <div class="row" style="gap: 8px; margin-top: 14px">
+                <el-button :loading="checking" @click="checkUpdate">检查更新</el-button>
+                <el-button type="primary" :loading="updating" @click="applyUpdate">立即更新</el-button>
+              </div>
+              <div v-if="updateInfo" class="update-box">
+                <div class="tiny" style="margin-bottom: 6px">
+                  <template v-if="updateInfo.error">检查失败：{{ updateInfo.error }}</template>
+                  <template v-else-if="updateInfo.behind">发现新提交（本地 {{ updateInfo.commit }} → 远程 {{ updateInfo.remoteCommit }}）</template>
+                  <template v-else>已是最新（远程 {{ updateInfo.remoteCommit || '未知' }}）</template>
+                </div>
+                <div v-for="c in updateInfo.commits" :key="c.sha" class="commit-row">
+                  <span class="mono tiny" style="color: var(--primary)">{{ c.sha }}</span>
+                  <span class="tiny grow">{{ c.message }}</span>
+                  <span class="tiny muted">{{ (c.date || '').slice(0, 10) }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><div class="card-title">更新日志</div></div>
+            <div class="card-body">
+              <pre class="changelog">{{ changelog }}</pre>
+            </div>
+          </div>
+        </div>
+      </el-tab-pane>
+    </el-tabs>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, onMounted, inject } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import api from '../api.js'
+import FileUploader from '../components/FileUploader.vue'
+import { applyTheme } from '../theme.js'
+
+const tab = ref('theme')
+const settings = inject('settings', ref({}))
+const reloadSettings = inject('reloadSettings', () => {})
+
+/* 外观 */
+const themeForm = reactive({ theme: 'auto', accent: '#3b6cf6', title: '', logo: '', loginSubtitle: '' })
+const savingTheme = ref(false)
+
+function previewTheme() {
+  applyTheme({ ...themeForm })
+}
+
+async function saveTheme() {
+  savingTheme.value = true
+  try {
+    const saved = await api.saveSettings({ ...themeForm })
+    Object.assign(settings.value, saved)
+    applyTheme(saved)
+    ElMessage.success('外观设置已保存')
+    reloadSettings()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    savingTheme.value = false
+  }
+}
+
+/* 模板 */
+const collections = ref([])
+const templates = ref([])
+const tmplDlg = ref(false)
+const editingTemplate = ref(null)
+const tmplForm = reactive({ name: '', collection_name: '', title: '', subtitle: '', footer: '', fileName: '', columns: [] })
+
+async function loadTemplates() {
+  templates.value = await api.templates()
+}
+
+async function openTemplate(row) {
+  editingTemplate.value = row
+  Object.assign(tmplForm, { name: '', collection_name: '', title: '', subtitle: '', footer: '', fileName: '', columns: [] })
+  if (row) {
+    Object.assign(tmplForm, {
+      name: row.name,
+      collection_name: row.collection_name,
+      title: row.config.title || '',
+      subtitle: row.config.subtitle || '',
+      footer: row.config.footer || '',
+      fileName: row.config.fileName || '',
+      columns: []
+    })
+    const fields = await api.fields(row.collection_name)
+    const picked = row.config.columns || []
+    tmplForm.columns = fields.map((f) => {
+      const p = picked.find((x) => x.field === f.name)
+      return { field: f.name, title: f.title, header: p?.title || f.title, checked: !!p }
+    })
+  }
+  tmplDlg.value = true
+}
+
+async function onTmplCollection(name) {
+  const fields = await api.fields(name)
+  tmplForm.columns = fields.map((f) => ({ field: f.name, title: f.title, header: f.title, checked: true }))
+}
+
+function moveTmplCol(i, dir) {
+  const j = i + dir
+  if (j < 0 || j >= tmplForm.columns.length) return
+  const arr = tmplForm.columns
+  ;[arr[i], arr[j]] = [arr[j], arr[i]]
+}
+
+async function saveTemplate() {
+  if (!tmplForm.name || !tmplForm.collection_name) return ElMessage.warning('请填写模板名称并选择数据表')
+  const config = {
+    title: tmplForm.title,
+    subtitle: tmplForm.subtitle,
+    footer: tmplForm.footer,
+    fileName: tmplForm.fileName,
+    columns: tmplForm.columns.filter((c) => c.checked).map((c) => ({ field: c.field, title: c.header || c.title }))
+  }
+  try {
+    if (editingTemplate.value) await api.updateTemplate(editingTemplate.value.id, { name: tmplForm.name, collection_name: tmplForm.collection_name, config })
+    else await api.createTemplate({ name: tmplForm.name, collection_name: tmplForm.collection_name, config })
+    ElMessage.success('模板已保存')
+    tmplDlg.value = false
+    await loadTemplates()
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function removeTemplate(row) {
+  try {
+    await ElMessageBox.confirm(`删除导出模板「${row.name}」？`, '删除', { type: 'warning' })
+    await api.deleteTemplate(row.id)
+    await loadTemplates()
+    ElMessage.success('已删除')
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message)
+  }
+}
+
+/* 数据源 */
+const datasources = ref([])
+const dsDlg = ref(false)
+const editingDs = ref(null)
+const dsTesting = ref(false)
+const dsForm = reactive({ name: '', title: '', type: 'mysql', config: {} })
+
+async function loadDs() {
+  datasources.value = await api.datasources()
+}
+
+function openDs(row) {
+  editingDs.value = row
+  Object.assign(dsForm, {
+    name: row?.name || '',
+    title: row?.title || '',
+    type: row?.type || 'mysql',
+    config: row ? { ...row.config } : { host: '127.0.0.1', port: 3306, user: 'root', password: '', database: '' }
+  })
+  dsDlg.value = true
+}
+
+async function testDsForm() {
+  dsTesting.value = true
+  try {
+    const res = await api.testDatasource({ name: editingDs.value?.name, type: dsForm.type, config: dsForm.config })
+    res.ok ? ElMessage.success(res.message) : ElMessage.error(res.message)
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    dsTesting.value = false
+  }
+}
+
+async function testDs(row) {
+  try {
+    const res = await api.testDatasource({ name: row.name, type: row.type, config: row.config })
+    res.ok ? ElMessage.success(res.message) : ElMessage.error(res.message)
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function saveDs() {
+  try {
+    if (editingDs.value) await api.updateDatasource(editingDs.value.name, { title: dsForm.title, type: dsForm.type, config: dsForm.config })
+    else await api.createDatasource(dsForm)
+    ElMessage.success('数据源已保存')
+    dsDlg.value = false
+    await loadDs()
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function removeDs(row) {
+  try {
+    await ElMessageBox.confirm(`删除数据源「${row.title}」？`, '删除', { type: 'warning' })
+    await api.deleteDatasource(row.name)
+    await loadDs()
+    ElMessage.success('已删除')
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message)
+  }
+}
+
+/* 备份 / 分享 */
+const fileInput = ref()
+const importResult = ref('')
+const shares = ref([])
+
+function downloadBackup() {
+  window.open(api.backupExportUrl(), '_blank')
+}
+
+async function onImportFile(e) {
+  const file = e.target.files?.[0]
+  if (!file) return
+  try {
+    const text = await file.text()
+    const data = JSON.parse(text)
+    await ElMessageBox.confirm(
+      `将用「${file.name}」覆盖当前系统（${(data.collections || []).length} 张表、${
+        Object.values(data.records || {}).reduce((s, r) => s + r.length, 0)
+      } 条记录）。此操作不可撤销，确定继续？`,
+      '⚠️ 导入备份',
+      { type: 'warning', confirmButtonText: '确认覆盖导入' }
+    )
+    const res = await api.backupImport(data)
+    importResult.value = `导入完成：${res.collections} 张表、${res.records} 条记录，请刷新页面`
+    ElMessage.success('导入成功')
+    await Promise.all([loadTemplates(), loadDs(), loadShares()])
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message)
+  } finally {
+    e.target.value = ''
+  }
+}
+
+async function loadShares() {
+  shares.value = await api.shares()
+}
+
+async function copyShare(row) {
+  const url = `${location.origin}/s/${row.token}`
+  try {
+    await navigator.clipboard.writeText(url)
+    ElMessage.success('链接已复制：' + url)
+  } catch {
+    ElMessageBox.alert(url, '分享链接', { confirmButtonText: '知道了' })
+  }
+}
+
+async function removeShare(row) {
+  try {
+    await ElMessageBox.confirm('删除后该链接立即失效，确定？', '删除分享', { type: 'warning' })
+    await api.deleteShare(row.id)
+    await loadShares()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message)
+  }
+}
+
+/* 版本 */
+const info = ref({})
+const changelog = ref('加载中…')
+const updateInfo = ref(null)
+const checking = ref(false)
+const updating = ref(false)
+
+async function checkUpdate() {
+  checking.value = true
+  try {
+    updateInfo.value = await api.checkUpdate()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    checking.value = false
+  }
+}
+
+async function applyUpdate() {
+  try {
+    await ElMessageBox.confirm(
+      '将执行 git pull 与 npm install。更新前请确保已备份，更新后需要重启服务。',
+      '更新代码',
+      { type: 'warning' }
+    )
+    updating.value = true
+    const res = await api.applyUpdate()
+    ElMessageBox.alert(res.message + '\n\n' + res.output.slice(-800), '更新完成', { confirmButtonText: '知道了' })
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message)
+  } finally {
+    updating.value = false
+  }
+}
+
+onMounted(async () => {
+  const [meta, s, tpl, ds, sh, sys, log] = await Promise.all([
+    api.meta(),
+    api.settings(),
+    api.templates(),
+    api.datasources(),
+    api.shares(),
+    api.systemInfo(),
+    api.changelog()
+  ])
+  collections.value = meta.collections
+  Object.assign(themeForm, s)
+  templates.value = tpl
+  datasources.value = ds
+  shares.value = sh
+  info.value = sys
+  changelog.value = log.content
+})
+</script>
+
+<style scoped>
+.settings-tabs :deep(.el-tabs__header) { margin-bottom: 16px; }
+.backup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
+.info-row span:first-child { color: var(--text-3); }
+.tmpl-col { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); }
+.update-box { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.commit-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.changelog {
+  font-size: 12px; line-height: 1.8; white-space: pre-wrap; margin: 0; max-height: 420px;
+  overflow: auto; color: var(--text-2); font-family: var(--mono);
+}
+@media (max-width: 1100px) {
+  .backup-grid { grid-template-columns: 1fr; }
+}
+</style>

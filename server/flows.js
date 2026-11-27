@@ -1,0 +1,242 @@
+import { all, get, run, parseJSON, getFields } from './db.js'
+import { onRecordEvent, updateRecord } from './data.js'
+
+/* -------------------------------------------------------------------------- */
+/*  CRUD                                                                       */
+/* -------------------------------------------------------------------------- */
+
+const decode = (f) => ({
+  ...f,
+  actions: parseJSON(f.actions, []),
+  condition: parseJSON(f.condition, { logic: 'and', conditions: [] }),
+  enabled: !!f.enabled
+})
+
+export function listFlows() {
+  return all('SELECT * FROM sys_flow ORDER BY id DESC').map(decode)
+}
+
+export function getFlow(id) {
+  const f = get('SELECT * FROM sys_flow WHERE id = ?', [id])
+  return f ? decode(f) : null
+}
+
+export function saveFlow(payload, id = null) {
+  const data = {
+    name: payload.name || '未命名流程',
+    collection_name: payload.collection_name || '',
+    event: payload.event || 'created',
+    condition: JSON.stringify(payload.condition || { logic: 'and', conditions: [] }),
+    actions: JSON.stringify(payload.actions || []),
+    schedule_minutes: Number(payload.schedule_minutes) || 0,
+    enabled: payload.enabled === false || payload.enabled === 0 ? 0 : 1
+  }
+  if (id) {
+    run(
+      'UPDATE sys_flow SET name=?, collection_name=?, event=?, `condition`=?, actions=?, schedule_minutes=?, enabled=? WHERE id=?',
+      [data.name, data.collection_name, data.event, data.condition, data.actions, data.schedule_minutes, data.enabled, id]
+    )
+    return getFlow(id)
+  }
+  const r = run(
+    'INSERT INTO sys_flow (name,collection_name,event,`condition`,actions,schedule_minutes,enabled) VALUES (?,?,?,?,?,?,?)',
+    [data.name, data.collection_name, data.event, data.condition, data.actions, data.schedule_minutes, data.enabled]
+  )
+  return getFlow(Number(r.lastInsertRowid))
+}
+
+export function deleteFlow(id) {
+  run('DELETE FROM sys_flow WHERE id = ?', [id])
+  run('DELETE FROM sys_flow_log WHERE flow_id = ?', [id])
+}
+
+export function listLogs(limit = 100) {
+  return all('SELECT * FROM sys_flow_log ORDER BY id DESC LIMIT ?', [Math.min(500, Number(limit) || 100)])
+}
+
+function logRun(flow, status, message) {
+  run('INSERT INTO sys_flow_log (flow_id,flow_name,status,message) VALUES (?,?,?,?)', [
+    flow.id,
+    flow.name,
+    status,
+    String(message).slice(0, 2000)
+  ])
+}
+
+/* -------------------------------------------------------------------------- */
+/*  条件求值                                                                   */
+/* -------------------------------------------------------------------------- */
+
+const isEmpty = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)
+
+export function matchConditions(condition, record = {}) {
+  if (!condition) return true
+  const list = Array.isArray(condition) ? condition : condition.conditions || []
+  if (!list.length) return true
+  const logic = (condition.logic || 'and').toLowerCase()
+  const results = list.map((c) => {
+    const v = record[c.field]
+    const target = c.value
+    switch (c.op) {
+      case 'eq':
+        return String(v ?? '') === String(target ?? '')
+      case 'ne':
+        return String(v ?? '') !== String(target ?? '')
+      case 'gt':
+        return Number(v) > Number(target)
+      case 'gte':
+        return Number(v) >= Number(target)
+      case 'lt':
+        return Number(v) < Number(target)
+      case 'lte':
+        return Number(v) <= Number(target)
+      case 'contains':
+        return String(v ?? '').includes(String(target ?? ''))
+      case 'in':
+        return (Array.isArray(target) ? target : String(target).split(',')).map(String).includes(String(v))
+      case 'empty':
+        return isEmpty(v)
+      case 'notempty':
+        return !isEmpty(v)
+      case 'truthy':
+        return !!v
+      case 'falsy':
+        return !v
+      default:
+        return true
+    }
+  })
+  return logic === 'or' ? results.some(Boolean) : results.every(Boolean)
+}
+
+/* -------------------------------------------------------------------------- */
+/*  执行                                                                       */
+/* -------------------------------------------------------------------------- */
+
+const interpolate = (value, record) => {
+  if (typeof value !== 'string') return value
+  return value.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) => {
+    const v = record?.[k]
+    return v === undefined || v === null ? '' : String(v)
+  })
+}
+
+async function executeActions(flow, record) {
+  const outputs = []
+  for (const action of flow.actions) {
+    const type = action.type
+    if (type === 'update') {
+      if (!record?.id) {
+        outputs.push('跳过更新：没有触发记录')
+        continue
+      }
+      const patch = { [action.field]: interpolate(action.value, record) }
+      await updateRecord(flow.collection_name, record.id, patch, { silent: true })
+      outputs.push(`更新字段 ${action.field} = ${JSON.stringify(patch[action.field])}`)
+    } else if (type === 'script') {
+      const { runInNewContext } = await import('node:vm')
+      const messages = []
+      const sandbox = {
+        record: record || {},
+        collection: flow.collection_name,
+        console: { log: (...a) => console.log('[flow]', ...a) },
+        message: (m) => messages.push(String(m)),
+        db: {
+          insert: (name, obj) => import('./data.js').then((m) => m.insertRecord(name, obj)),
+          update: (name, id, obj) => import('./data.js').then((m) => m.updateRecord(name, id, obj)),
+          remove: (name, ids) => import('./data.js').then((m) => m.deleteRecords(name, ids)),
+          query: (sql, params = []) =>
+            import('./db.js').then((m) => m.driverOf(flow.collection_name)).then((d) => d.query(sql, params))
+        }
+      }
+      const fn = runInNewContext(`(async () => { ${action.code || ''} })()`, sandbox, {
+        timeout: 8000
+      })
+      const r = await fn
+      outputs.push(`脚本执行完成${messages.length ? '：' + messages.join('；') : ''}${r !== undefined ? ' → ' + JSON.stringify(r) : ''}`)
+    } else if (type === 'request') {
+      const url = interpolate(action.url, record)
+      const res = await fetch(url, {
+        method: action.method || 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:
+          (action.method || 'POST') === 'GET'
+            ? undefined
+            : JSON.stringify({ record, collection: flow.collection_name })
+      })
+      outputs.push(`请求 ${url} → HTTP ${res.status}`)
+    } else if (type === 'notify') {
+      outputs.push(`通知：${interpolate(action.message || '流程已触发', record)}`)
+    } else {
+      outputs.push(`未知动作：${type}`)
+    }
+  }
+  return outputs.join('；')
+}
+
+export async function runFlow(flow, record = null, { manual = false } = {}) {
+  if (!flow) throw new Error('流程不存在')
+  try {
+    if (!manual && !matchConditions(flow.condition, record || {})) {
+      return { skipped: true, message: '条件不满足，已跳过' }
+    }
+    const message = await executeActions(flow, record)
+    run("UPDATE sys_flow SET last_run = datetime('now','localtime') WHERE id = ?", [flow.id])
+    logRun(flow, 'success', message || '执行完成')
+    return { ok: true, message: message || '执行完成' }
+  } catch (e) {
+    logRun(flow, 'error', e.message)
+    return { ok: false, message: e.message }
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*  触发                                                                       */
+/* -------------------------------------------------------------------------- */
+
+const EVENT_MAP = {
+  created: 'created',
+  updated: 'updated',
+  deleted: 'deleted'
+}
+
+async function handleEvent(collection, event, payload) {
+  const flows = listFlows().filter(
+    (f) => f.enabled && f.collection_name === collection && EVENT_MAP[f.event] === event
+  )
+  for (const flow of flows) {
+    const record = payload.record || (payload.records ? payload.records[0] : null)
+    await runFlow(flow, record)
+  }
+}
+
+onRecordEvent(handleEvent)
+
+/* -------------------------------------------------------------------------- */
+/*  定时流程                                                                   */
+/* -------------------------------------------------------------------------- */
+
+let timer = null
+export function startScheduler() {
+  if (timer) return
+  const tick = async () => {
+    const due = listFlows().filter(
+      (f) => f.enabled && f.event === 'schedule' && Number(f.schedule_minutes) > 0
+    )
+    for (const flow of due) {
+      const last = flow.last_run ? new Date(flow.last_run.replace(' ', 'T')) : new Date(0)
+      const minutes = (Date.now() - last.getTime()) / 60000
+      if (minutes >= Number(flow.schedule_minutes)) {
+        await runFlow(flow, null, { manual: true })
+      }
+    }
+  }
+  timer = setInterval(() => tick().catch((e) => console.error('[scheduler]', e.message)), 60 * 1000)
+  setTimeout(() => tick().catch(() => {}), 5000)
+  timer.unref?.()
+}
+
+/* 供条件编辑器展示可用字段 */
+export function flowFields(collection) {
+  return getFields(collection).map((f) => ({ name: f.name, title: f.title, type: f.type, options: f.options }))
+}

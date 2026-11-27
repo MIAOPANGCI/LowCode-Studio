@@ -1,0 +1,197 @@
+export const TYPES = [
+  {
+    value: 'string',
+    label: '单行文本',
+    icon: 'EditPen',
+    group: '基础',
+    usage: '姓名、编号、标题等短文本',
+    detail: '存为文本，支持唯一约束与关键字搜索，最常用的字段。',
+    example: '客户名称：宁波精成车业'
+  },
+  {
+    value: 'text',
+    label: '多行文本',
+    icon: 'Document',
+    group: '基础',
+    usage: '备注、描述、解决方案等长文本',
+    detail: '表单里显示为多行输入框，表格中默认省缩略显示，不参与排序。',
+    example: '备注：年度框架协议，季度结算'
+  },
+  {
+    value: 'number',
+    label: '数字',
+    icon: 'Odometer',
+    group: '数值',
+    usage: '数量、比例、任意带小数的数值',
+    detail: '存为浮点数，表单用数字输入框（保留两位小数），可用于大小比较筛选。',
+    example: '数量：12.5'
+  },
+  {
+    value: 'integer',
+    label: '整数',
+    icon: 'Sort',
+    group: '数值',
+    usage: '件数、人数、次数等只要整数的场景',
+    detail: '存为整数，输入时自动取整，避免出现 3.0001 这类脏数据。',
+    example: '人数：36'
+  },
+  {
+    value: 'money',
+    label: '金额',
+    icon: 'Money',
+    group: '数值',
+    usage: '合同额、单价、成本',
+    detail: '存为浮点，列表显示带 ¥ 与千分位，导出保持数值格式便于再计算。',
+    example: '¥ 1,860,000.00'
+  },
+  {
+    value: 'percent',
+    label: '百分比',
+    icon: 'PieChart',
+    group: '数值',
+    usage: '折扣率、完成率、良品率',
+    detail: '只存数值本身（如 85 表示 85%），展示时补 %，避免 0.85 / 85 两种写法混用。',
+    example: '完成率：85%'
+  },
+  {
+    value: 'boolean',
+    label: '开关',
+    icon: 'Switch',
+    group: '基础',
+    usage: '是否启用、是否合作中、是否加急',
+    detail: '存 0/1，表单是开关，列表显示“是/否”标签，筛选时按 true / false 过滤。',
+    example: '合作中：是'
+  },
+  {
+    value: 'date',
+    label: '日期',
+    icon: 'Calendar',
+    group: '时间',
+    usage: '签约日期、生日、交付日',
+    detail: '按 YYYY-MM-DD 存文本，跨数据库最稳，可直接按字符串比较区间。',
+    example: '2026-01-15'
+  },
+  {
+    value: 'datetime',
+    label: '日期时间',
+    icon: 'Clock',
+    group: '时间',
+    usage: '需要精确到时分秒的时间点',
+    detail: '按 YYYY-MM-DD HH:mm:ss 存文本，表单带时间选择。',
+    example: '2026-01-15 09:30:00'
+  },
+  {
+    value: 'select',
+    label: '单选',
+    icon: 'Select',
+    group: '选项',
+    usage: '状态、等级、类型等固定枚举',
+    detail: '选项可配颜色标签；存储的是“值”，界面显示“名称”，改名称不影响历史数据。',
+    example: '状态：执行中'
+  },
+  {
+    value: 'multiselect',
+    label: '多选',
+    icon: 'Operation',
+    group: '选项',
+    usage: '标签、适用工艺、涉及部门',
+    detail: '以 JSON 数组存储多个值，列表用“/”拼接展示，支持包含筛选。',
+    example: '工艺：注塑 / 喷涂'
+  },
+  {
+    value: 'relation',
+    label: '关联记录',
+    icon: 'Connection',
+    group: '关系',
+    usage: '合同关联客户、工单关联设备',
+    detail: '选择另一张数据表的记录，存目标 id；表单里是可搜索下拉，列表自动显示对方名称。',
+    example: '客户：宁波精成车业'
+  },
+  {
+    value: 'image',
+    label: '图片',
+    icon: 'Picture',
+    group: '文件',
+    usage: '客户 LOGO、产品图、现场照片',
+    detail: '上传后只保存图片地址，列表显示缩略图可点击放大，单张，支持 jpg/png/webp。',
+    example: '/uploads/1699999-ab12.png'
+  },
+  {
+    value: 'file',
+    label: '附件',
+    icon: 'Files',
+    group: '文件',
+    usage: '合同扫描件、检测报告、图纸',
+    detail: '支持多个文件，存文件名 + 地址 + 大小，列表显示附件数量并可下载，单文件上限 8MB。',
+    example: '合同扫描件.pdf'
+  },
+  {
+    value: 'color',
+    label: '颜色',
+    icon: 'Brush',
+    group: '基础',
+    usage: '色板色值、品牌主色',
+    detail: '存 #RRGGBB，表单是取色器，列表显示色块与色值，适合色板/样品管理场景。',
+    example: '#3B6CF6'
+  },
+  {
+    value: 'rating',
+    label: '评分',
+    icon: 'Star',
+    group: '数值',
+    usage: '客户评级、满意度（1-5 星）',
+    detail: '存 0-5 的整数，表单是星级控件，列表只读展示星星，可按分数筛选。',
+    example: '★★★★☆'
+  },
+  {
+    value: 'email',
+    label: '邮箱',
+    icon: 'Message',
+    group: '基础',
+    usage: '联系邮箱、通知地址',
+    detail: '提交时校验邮箱格式，列表可点击直接唤起邮件客户端。',
+    example: 'wang@jc-auto.cn'
+  },
+  {
+    value: 'url',
+    label: '链接',
+    icon: 'Link',
+    group: '基础',
+    usage: '官网、文档地址、外部系统入口',
+    detail: '校验 URL 格式，列表中是可点击的超链接，新窗口打开。',
+    example: 'https://example.com'
+  },
+  {
+    value: 'phone',
+    label: '手机号',
+    icon: 'Iphone',
+    group: '基础',
+    usage: '联系人电话',
+    detail: '校验数字与 +-() 空格，长度 5-20 位，避免录入乱码；可配合联动规则做必填。',
+    example: '13805741234'
+  },
+  {
+    value: 'json',
+    label: 'JSON',
+    icon: 'DataLine',
+    group: '高级',
+    usage: '结构化扩展数据、第三方回调原文',
+    detail: '存 JSON 字符串，表单是文本域，适合给开发预留自由结构，不建议业务人员直接编辑。',
+    example: '{"source":"api"}'
+  }
+]
+
+export const TYPE_LABEL = TYPES.reduce((m, t) => ({ ...m, [t.value]: t.label }), {})
+export const TYPE_MAP = TYPES.reduce((m, t) => ({ ...m, [t.value]: t }), {})
+export const TYPE_GROUPS = TYPES.reduce((acc, t) => {
+  const g = acc.find((x) => x.name === t.group)
+  if (g) g.items.push(t)
+  else acc.push({ name: t.group, items: [t] })
+  return acc
+}, [])
+
+export const optionLabel = (field, value) =>
+  field?.options?.find((o) => String(o.value) === String(value))?.label ?? value
+
+export const optionColor = (field, value) =>
+  field?.options?.find((o) => String(o.value) === String(value))?.color || ''

@@ -1,0 +1,330 @@
+<template>
+  <div>
+    <div class="page-head">
+      <div>
+        <h1 class="page-title">自动化流程</h1>
+        <p class="page-desc">当数据发生变化（或按计划）时，自动更新字段、执行脚本、调用接口或发出通知。</p>
+      </div>
+      <el-button type="primary" @click="openEditor(null)">
+        <el-icon style="margin-right: 4px"><Plus /></el-icon>新建流程
+      </el-button>
+    </div>
+
+    <div class="flow-grid">
+      <div v-for="f in flows" :key="f.id" class="card flow-card">
+        <div class="row" style="justify-content: space-between; align-items: flex-start">
+          <div class="row" style="gap: 9px">
+            <div class="flow-icon"><el-icon><MagicStick /></el-icon></div>
+            <div>
+              <div style="font-weight: 650">{{ f.name }}</div>
+              <div class="tiny muted mono">{{ f.collection_name }} · {{ eventLabel(f) }}</div>
+            </div>
+          </div>
+          <el-switch :model-value="f.enabled" size="small" @change="(v) => toggle(f, v)" />
+        </div>
+
+        <div class="flow-body">
+          <div class="tiny" style="color: var(--text-2); line-height: 1.7">
+            <b>触发：</b>{{ triggerText(f) }}
+          </div>
+          <div class="tiny" style="color: var(--text-2); line-height: 1.7; margin-top: 4px">
+            <b>动作：</b>{{ (f.actions || []).map((a) => actionLabel(a.type)).join(' → ') || '未配置' }}
+          </div>
+        </div>
+
+        <div class="flow-foot">
+          <span class="tiny muted">上次运行：{{ f.last_run || '从未' }}</span>
+          <div class="row" style="gap: 4px">
+            <el-button link size="small" @click="openLogs(f)">日志</el-button>
+            <el-button link size="small" @click="openEditor(f)">编辑</el-button>
+            <el-button link type="primary" size="small" @click="runNow(f)">测试运行</el-button>
+            <el-button link type="danger" size="small" @click="remove(f)">删除</el-button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="!flows.length" class="card" style="padding: 40px; grid-column: span 2">
+        <el-empty description="还没有自动化流程" :image-size="80">
+          <el-button type="primary" @click="openEditor(null)">创建第一个流程</el-button>
+        </el-empty>
+      </div>
+    </div>
+
+    <!-- 编辑 -->
+    <el-dialog v-model="dlg" :title="editing ? '编辑流程' : '新建流程'" width="720px" destroy-on-close>
+      <el-form label-position="top">
+        <div class="form-grid">
+          <el-form-item label="流程名称" required>
+            <el-input v-model="form.name" placeholder="例如：大额合同自动升级客户" />
+          </el-form-item>
+          <el-form-item label="绑定数据表" required>
+            <el-select v-model="form.collection_name" style="width: 100%" @change="loadFields">
+              <el-option v-for="c in collections" :key="c.name" :label="`${c.title}（${c.name}）`" :value="c.name" />
+            </el-select>
+          </el-form-item>
+        </div>
+
+        <el-form-item label="触发时机">
+          <el-select v-model="form.event" style="width: 260px">
+            <el-option label="记录创建后" value="created" />
+            <el-option label="记录更新后" value="updated" />
+            <el-option label="记录删除后" value="deleted" />
+            <el-option label="按计划定时执行" value="schedule" />
+          </el-select>
+          <div v-if="form.event === 'schedule'" class="row" style="gap: 8px; margin-top: 10px">
+            <span class="tiny muted">每</span>
+            <el-input-number v-model="form.schedule_minutes" :min="1" :max="1440" size="small" controls-position="right" style="width: 110px" />
+            <span class="tiny muted">分钟执行一次</span>
+          </div>
+        </el-form-item>
+
+        <el-divider content-position="left"><span class="tiny">触发条件（可选）</span></el-divider>
+        <div class="cond-box">
+          <div class="row" style="justify-content: space-between; margin-bottom: 8px">
+            <el-radio-group v-model="form.condition.logic" size="small">
+              <el-radio-button value="and">满足全部</el-radio-button>
+              <el-radio-button value="or">满足任一</el-radio-button>
+            </el-radio-group>
+            <el-button size="small" @click="addCondition"><el-icon><Plus /></el-icon> 添加条件</el-button>
+          </div>
+          <div v-for="(c, i) in form.condition.conditions" :key="i" class="row" style="gap: 6px; margin-bottom: 8px">
+            <el-select v-model="c.field" size="small" placeholder="字段" style="width: 130px">
+              <el-option v-for="f in fields" :key="f.name" :label="f.title" :value="f.name" />
+            </el-select>
+            <el-select v-model="c.op" size="small" style="width: 110px">
+              <el-option v-for="o in OPERATORS" :key="o.value" :label="o.label" :value="o.value" />
+            </el-select>
+            <el-input
+              v-if="!NO_VALUE_OPS.has(c.op)"
+              v-model="c.value"
+              size="small"
+              placeholder="值"
+              style="flex: 1"
+            />
+            <span v-else class="grow" />
+            <el-button link type="danger" size="small" @click="form.condition.conditions.splice(i, 1)">
+              <el-icon><Close /></el-icon>
+            </el-button>
+          </div>
+          <div v-if="!form.condition.conditions.length" class="tiny muted">
+            不填表示该表任何变化都触发。示例：合同金额 大于等于 500000。
+          </div>
+        </div>
+
+        <el-divider content-position="left"><span class="tiny">执行动作</span></el-divider>
+        <div v-for="(a, i) in form.actions" :key="i" class="action-box">
+          <div class="row" style="justify-content: space-between; margin-bottom: 8px">
+            <el-select v-model="a.type" size="small" style="width: 170px">
+              <el-option label="更新字段" value="update" />
+              <el-option label="执行脚本" value="script" />
+              <el-option label="调用外部接口" value="request" />
+              <el-option label="发出通知" value="notify" />
+            </el-select>
+            <el-button link type="danger" size="small" @click="form.actions.splice(i, 1)">
+              <el-icon><Delete /></el-icon>
+            </el-button>
+          </div>
+
+          <div v-if="a.type === 'update'" class="row" style="gap: 8px">
+            <el-select v-model="a.field" size="small" placeholder="要修改的字段" style="width: 180px">
+              <el-option v-for="f in fields.filter((x) => !['image', 'file'].includes(x.type))" :key="f.name" :label="f.title" :value="f.name" />
+            </el-select>
+            <el-input v-model="a.value" size="small" placeholder="新值，可用 {{字段名}} 引用当前记录" style="flex: 1" />
+          </div>
+
+          <div v-else-if="a.type === 'script'" class="col">
+            <el-input v-model="a.code" type="textarea" :rows="6" class="code-area" placeholder="// 可用 record、db.update / db.insert / message()&#10;// 例：await db.update('customer', record.customer_id, { level: 'A' })" />
+            <div class="tiny muted" style="margin-top: 6px">脚本里请使用 await，例如 await db.update(...)</div>
+          </div>
+
+          <div v-else-if="a.type === 'request'" class="row" style="gap: 8px">
+            <el-select v-model="a.method" size="small" style="width: 100px">
+              <el-option label="POST" value="POST" />
+              <el-option label="GET" value="GET" />
+            </el-select>
+            <el-input v-model="a.url" size="small" placeholder="https://..." style="flex: 1" class="mono" />
+          </div>
+
+          <div v-else class="row">
+            <el-input v-model="a.message" size="small" placeholder="通知内容，可用 {{字段名}}" />
+          </div>
+        </div>
+        <el-button size="small" @click="addAction"><el-icon><Plus /></el-icon> 添加动作</el-button>
+      </el-form>
+
+      <template #footer>
+        <el-button @click="dlg = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存流程</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 日志 -->
+    <el-drawer v-model="logDlg" :title="`执行日志 · ${logFlow?.name || ''}`" size="520px">
+      <el-timeline v-if="logs.length">
+        <el-timeline-item
+          v-for="l in logs"
+          :key="l.id"
+          :timestamp="l.created_at"
+          :type="l.status === 'success' ? 'success' : 'danger'"
+        >
+          <div class="tiny" style="font-weight: 550">{{ l.flow_name }}</div>
+          <div class="tiny" style="color: var(--text-2); margin-top: 3px; white-space: pre-wrap">{{ l.message }}</div>
+        </el-timeline-item>
+      </el-timeline>
+      <el-empty v-else description="暂无执行记录" :image-size="70" />
+    </el-drawer>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import api from '../api.js'
+import { OPERATORS, NO_VALUE_OPS } from '../utils/rules.js'
+
+const flows = ref([])
+const collections = ref([])
+const fields = ref([])
+const logs = ref([])
+const logDlg = ref(false)
+const logFlow = ref(null)
+const dlg = ref(false)
+const editing = ref(null)
+const saving = ref(false)
+
+const blankForm = () => ({
+  name: '',
+  collection_name: '',
+  event: 'created',
+  schedule_minutes: 60,
+  enabled: true,
+  condition: { logic: 'and', conditions: [] },
+  actions: []
+})
+const form = reactive(blankForm())
+
+const actionLabel = (t) => ({ update: '更新字段', script: '执行脚本', request: '调用接口', notify: '发出通知' })[t] || t
+const eventLabel = (f) =>
+  f.event === 'schedule' ? `每 ${f.schedule_minutes} 分钟` : { created: '创建后', updated: '更新后', deleted: '删除后' }[f.event] || f.event
+
+function triggerText(f) {
+  const base = f.event === 'schedule' ? `每 ${f.schedule_minutes} 分钟` : `当「${f.collection_name}」记录${{ created: '创建', updated: '更新', deleted: '删除' }[f.event] || f.event}后`
+  const conds = (f.condition?.conditions || []).filter((c) => c.field)
+  if (!conds.length) return base
+  const text = conds
+    .map((c) => `${c.field} ${OPERATORS.find((o) => o.value === c.op)?.label || c.op}${NO_VALUE_OPS.has(c.op) ? '' : ' ' + c.value}`)
+    .join(f.condition.logic === 'or' ? ' 或 ' : ' 且 ')
+  return `${base}，且 ${text}`
+}
+
+async function load() {
+  flows.value = await api.flows()
+}
+
+async function loadFields() {
+  fields.value = form.collection_name ? await api.flowFields(form.collection_name) : []
+}
+
+async function openEditor(f) {
+  editing.value = f
+  if (f) {
+    Object.assign(form, {
+      name: f.name,
+      collection_name: f.collection_name,
+      event: f.event,
+      schedule_minutes: f.schedule_minutes || 60,
+      enabled: f.enabled,
+      condition: { logic: f.condition?.logic || 'and', conditions: (f.condition?.conditions || []).map((c) => ({ ...c })) },
+      actions: (f.actions || []).map((a) => ({ ...a }))
+    })
+  } else {
+    Object.assign(form, blankForm())
+    form.collection_name = collections.value[0]?.name || ''
+  }
+  await loadFields()
+  dlg.value = true
+}
+
+function addCondition() {
+  form.condition.conditions.push({ field: '', op: 'eq', value: '' })
+}
+
+function addAction() {
+  form.actions.push({ type: 'update', field: '', value: '' })
+}
+
+async function save() {
+  if (!form.name.trim()) return ElMessage.warning('请填写流程名称')
+  if (!form.collection_name) return ElMessage.warning('请选择数据表')
+  saving.value = true
+  try {
+    const payload = JSON.parse(JSON.stringify(form))
+    if (editing.value) await api.updateFlow(editing.value.id, payload)
+    else await api.createFlow(payload)
+    ElMessage.success('流程已保存')
+    dlg.value = false
+    await load()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function toggle(f, v) {
+  try {
+    await api.updateFlow(f.id, { ...f, enabled: v })
+    f.enabled = v
+    ElMessage.success(v ? '已启用' : '已停用')
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function runNow(f) {
+  try {
+    const res = await api.runFlow(f.id, {})
+    res.skipped ? ElMessage.warning(res.message) : res.ok ? ElMessage.success(res.message) : ElMessage.error(res.message)
+    await load()
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function remove(f) {
+  try {
+    await ElMessageBox.confirm(`删除流程「${f.name}」？`, '删除', { type: 'warning' })
+    await api.deleteFlow(f.id)
+    await load()
+    ElMessage.success('已删除')
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(e.message)
+  }
+}
+
+async function openLogs(f) {
+  logFlow.value = f
+  logs.value = (await api.flowLogs(200)).filter((l) => l.flow_id === f.id)
+  logDlg.value = true
+}
+
+onMounted(async () => {
+  const meta = await api.meta()
+  collections.value = meta.collections
+  await load()
+})
+</script>
+
+<style scoped>
+.flow-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.flow-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.flow-icon {
+  width: 32px; height: 32px; border-radius: 9px; background: var(--primary-soft); color: var(--primary);
+  display: flex; align-items: center; justify-content: center;
+}
+.flow-body { border-top: 1px dashed var(--line); padding-top: 10px; }
+.flow-foot { display: flex; align-items: center; justify-content: space-between; border-top: 1px dashed var(--line); padding-top: 8px; }
+.cond-box { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--panel-2); }
+.action-box { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; background: var(--panel-2); }
+.col { display: flex; flex-direction: column; }
+</style>
