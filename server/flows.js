@@ -69,27 +69,111 @@ function logRun(flow, status, message) {
 
 const isEmpty = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)
 
+/* 日期与数字的通用比较：日期按字符串比较（同格式天然有序），数字按数值比较 */
+const DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+
+function normalizeCompare(a, b) {
+  let x = a === null || a === undefined ? '' : a
+  let y = b === null || b === undefined ? '' : b
+  if (typeof x === 'string' && typeof y === 'string' && DATE_PREFIX.test(x) && DATE_PREFIX.test(y)) {
+    // 一方是纯日期时，另一方截到同一天再比，避免 "2026-11-27 15:00" > "2026-11-27"
+    const len = DATE_ONLY.test(x) || DATE_ONLY.test(y) ? 10 : 19
+    x = x.slice(0, len)
+    y = y.slice(0, len)
+  }
+  return [x, y]
+}
+
+function compareValues(a, b, op) {
+  const [x, y] = normalizeCompare(a, b)
+  const isDate = typeof x === 'string' && DATE_PREFIX.test(x)
+  const nx = Number(x)
+  const ny = Number(y)
+  const useNum = !isDate && x !== '' && y !== '' && !Number.isNaN(nx) && !Number.isNaN(ny)
+  const A = useNum ? nx : x
+  const B = useNum ? ny : y
+  switch (op) {
+    case 'gt':
+      return A > B
+    case 'gte':
+      return A >= B
+    case 'lt':
+      return A < B
+    case 'lte':
+      return A <= B
+    default:
+      return false
+  }
+}
+
+
+/* -------------------------- 动态时间（与前端一致） -------------------------- */
+const pad = (n) => String(n).padStart(2, '0')
+const fmtDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+const fmtDateTime = (d) => `${fmtDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+
+export function resolveDateExpr(expr, now = new Date()) {
+  if (typeof expr !== 'string') return expr
+  return expr.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (raw, key) => {
+    const d = new Date(now.getTime())
+    switch (key) {
+      case 'today':
+        return fmtDate(d)
+      case 'now':
+        return fmtDateTime(d)
+      case 'yesterday':
+        d.setDate(d.getDate() - 1)
+        return fmtDate(d)
+      case 'tomorrow':
+        d.setDate(d.getDate() + 1)
+        return fmtDate(d)
+      case 'week_start': {
+        const day = d.getDay() || 7
+        d.setDate(d.getDate() - day + 1)
+        return fmtDate(d)
+      }
+      case 'month_start':
+        d.setDate(1)
+        return fmtDate(d)
+      case 'month_end':
+        d.setMonth(d.getMonth() + 1, 0)
+        return fmtDate(d)
+      case 'year_start':
+        d.setMonth(0, 1)
+        return fmtDate(d)
+      default: {
+        const m = /^today([+-])(\d+)d$/.exec(key)
+        if (m) {
+          const n = Number(m[2]) * (m[1] === '-' ? -1 : 1)
+          d.setDate(d.getDate() + n)
+          return fmtDate(d)
+        }
+        return raw
+      }
+    }
+  })
+}
+
 export function matchConditions(condition, record = {}) {
   if (!condition) return true
   const list = Array.isArray(condition) ? condition : condition.conditions || []
   if (!list.length) return true
   const logic = (condition.logic || 'and').toLowerCase()
   const results = list.map((c) => {
-    const v = record[c.field]
-    const target = c.value
+    // 日期类条件支持 {{today}} / {{today-7d}} 这样的动态时间
+    const v = resolveDateExpr(record[c.field])
+    const target = resolveDateExpr(c.value)
     switch (c.op) {
       case 'eq':
         return String(v ?? '') === String(target ?? '')
       case 'ne':
         return String(v ?? '') !== String(target ?? '')
       case 'gt':
-        return Number(v) > Number(target)
       case 'gte':
-        return Number(v) >= Number(target)
       case 'lt':
-        return Number(v) < Number(target)
       case 'lte':
-        return Number(v) <= Number(target)
+        return compareValues(v, target, c.op)
       case 'contains':
         return String(v ?? '').includes(String(target ?? ''))
       case 'in':
@@ -115,7 +199,8 @@ export function matchConditions(condition, record = {}) {
 
 const interpolate = (value, record) => {
   if (typeof value !== 'string') return value
-  return value.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) => {
+  // 先解析动态时间，再替换记录字段，二者可混用
+  return resolveDateExpr(value).replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, k) => {
     const v = record?.[k]
     return v === undefined || v === null ? '' : String(v)
   })
@@ -177,7 +262,8 @@ async function executeActions(flow, record) {
 export async function runFlow(flow, record = null, { manual = false } = {}) {
   if (!flow) throw new Error('流程不存在')
   try {
-    if (!manual && !matchConditions(flow.condition, record || {})) {
+    // 有具体记录时一定校验条件（含手动测试运行），无记录（定时任务）时无法判断则直接执行
+    if (record && !matchConditions(flow.condition, record)) {
       return { skipped: true, message: '条件不满足，已跳过' }
     }
     const message = await executeActions(flow, record)

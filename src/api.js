@@ -97,9 +97,11 @@ export const api = {
   /* 分享 */
   shares: () => request('/api/shares'),
   createShare: (body) => request('/api/shares', { method: 'POST', body }),
+  updateShare: (id, body) => request(`/api/shares/${id}`, { method: 'PUT', body }),
   deleteShare: (id) => request(`/api/shares/${id}`, { method: 'DELETE' }),
   sharePage: (token) => request(`/api/share/${token}`),
   shareData: (token, name, params = {}) => request(`/api/share/${token}/data/${name}?${qs(params)}`),
+  shareStatus: (token) => request(`/api/share/${token}/status`),
   shareFields: (token, name) => request(`/api/share/${token}/fields/${name}`),
   shareOptions: (token, name) => request(`/api/share/${token}/options/${name}`),
 
@@ -111,6 +113,13 @@ export const api = {
   updateFlow: (id, body) => request(`/api/flows/${id}`, { method: 'PUT', body }),
   deleteFlow: (id) => request(`/api/flows/${id}`, { method: 'DELETE' }),
   runFlow: (id, body) => request(`/api/flows/${id}/run`, { method: 'POST', body }),
+
+  /* 角色与权限 */
+  roles: () => request('/api/roles'),
+  createRole: (body) => request('/api/roles', { method: 'POST', body }),
+  updateRole: (key, body) => request(`/api/roles/${key}`, { method: 'PUT', body }),
+  deleteRole: (key) => request(`/api/roles/${key}`, { method: 'DELETE' }),
+  permissionsCatalog: () => request('/api/permissions/catalog'),
 
   /* 用户 */
   users: () => request('/api/users'),

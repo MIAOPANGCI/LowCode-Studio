@@ -2,28 +2,28 @@
   <el-dialog
     :model-value="modelValue"
     title="分享页面（只读）"
-    width="520px"
+    width="540px"
     @update:model-value="$emit('update:modelValue', $event)"
   >
     <div class="tiny muted" style="line-height: 1.8; margin-bottom: 14px">
-      分享出去的链接只能<b>浏览和查询</b>数据：不能新建、编辑、删除，也看不到设计与配置入口。
+      分享出去的链接只能<b>浏览和查询</b>：不能新建、编辑、删除，也看不到设计与配置入口。删除或停用后，已打开的页面会在 10 秒内提示失效。
     </div>
 
     <template v-if="!created">
-      <div class="panel-row" style="justify-content: flex-start; gap: 10px">
-        <span>有效期</span>
-        <el-radio-group v-model="hours">
-          <el-radio-button :value="1">1 小时</el-radio-button>
-          <el-radio-button :value="24">1 天</el-radio-button>
-          <el-radio-button :value="168">7 天</el-radio-button>
-          <el-radio-button :value="0">永久</el-radio-button>
-        </el-radio-group>
+      <div class="tiny" style="color: var(--text-2); margin-bottom: 8px">有效期</div>
+      <ExpiryPicker v-model="expiry" />
+      <div v-if="page" class="tiny muted" style="margin-top: 12px">
+        页面：{{ page.title }}（{{ page.blocks?.length || 0 }} 个区块）
       </div>
-      <div v-if="page" class="tiny muted" style="margin-top: 10px">页面：{{ page.title }}（{{ page.blocks?.length || 0 }} 个区块）</div>
     </template>
 
     <template v-else>
-      <el-alert type="success" :closable="false" show-icon :title="`链接已生成，${hours === 0 ? '长期有效' : '有效期 ' + hours + ' 小时'}`" />
+      <el-alert
+        type="success"
+        :closable="false"
+        show-icon
+        :title="expiryText"
+      />
       <el-input v-model="url" readonly style="margin-top: 12px">
         <template #append>
           <el-button @click="copy">复制</el-button>
@@ -41,9 +41,10 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '../api.js'
+import ExpiryPicker from './ExpiryPicker.vue'
 
 const props = defineProps({
   modelValue: Boolean,
@@ -51,10 +52,18 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue'])
 
-const hours = ref(24)
+const expiry = ref({ hours: 24, expiresAt: '' })
 const loading = ref(false)
 const created = ref(false)
 const url = ref('')
+const expiryText = ref('')
+
+const computedExpiry = computed(() => {
+  if (expiry.value.expiresAt) return `有效期至 ${expiry.value.expiresAt}`
+  if (expiry.value.hours === 0) return '链接长期有效'
+  const h = Number(expiry.value.hours)
+  return `有效期 ${h >= 24 ? h / 24 + ' 天' : h + ' 小时'}`
+})
 
 watch(
   () => props.modelValue,
@@ -62,16 +71,26 @@ watch(
     if (v) {
       created.value = false
       url.value = ''
+      expiry.value = { hours: 24, expiresAt: '' }
     }
   }
 )
 
 async function create() {
   if (!props.page?.id) return
+  if (expiry.value.expiresAt) {
+    if (new Date(expiry.value.expiresAt.replace(' ', 'T')).getTime() < Date.now()) {
+      return ElMessage.warning('到期时间必须晚于现在')
+    }
+  }
   loading.value = true
   try {
-    const res = await api.createShare({ page_id: props.page.id, hours: hours.value })
+    const payload = { page_id: props.page.id }
+    if (expiry.value.expiresAt) payload.expires_at = expiry.value.expiresAt
+    else payload.hours = Number(expiry.value.hours)
+    const res = await api.createShare(payload)
     url.value = location.origin + res.url
+    expiryText.value = computedExpiry.value
     created.value = true
     ElMessage.success('分享链接已生成')
   } catch (e) {

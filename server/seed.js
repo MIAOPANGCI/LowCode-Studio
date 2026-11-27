@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { all, get, run, db, tableOf, quote, DATA_DIR } from './db.js'
 import { insertRecord } from './data.js'
+import { hashPassword } from './auth.js'
 
 const S = (name, title, type = 'string', extra = {}) => ({ name, title, type, ...extra })
 
@@ -268,6 +269,30 @@ message('客户 #' + record.customer_id + ' 已升级为 A 类')`
       }
     ])
   ])
+
+  /* --------------------- 演示：受限的「销售专员」角色 --------------------- */
+  if (!get("SELECT id FROM sys_role WHERE key = 'sales'")) {
+    run('INSERT INTO sys_role (key,name,description,is_system,perms) VALUES (?,?,?,0,?)', [
+      'sales',
+      '销售专员',
+      '只能查看「合同管理」页面并导出，不能修改数据，也看不到客户档案',
+      JSON.stringify({
+        menus: ['dashboard'],
+        canDesign: false,
+        canWrite: false,
+        canExport: true,
+        pages: {
+          [String(contractPageId)]: { blocks: ['*'], actions: ['export', 'refresh'] }
+        }
+      })
+    ])
+    run('INSERT INTO sys_user (username,password,name,role,status) VALUES (?,?,?,?,1)', [
+      'sales01',
+      hashPassword('sales123'),
+      '销售小王',
+      'sales'
+    ])
+  }
 
   console.log('[seed] 演示数据初始化完成')
   return true

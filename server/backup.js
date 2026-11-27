@@ -35,6 +35,7 @@ export async function exportAll() {
   const templates = all('SELECT * FROM sys_export_template ORDER BY id')
   const shares = all('SELECT * FROM sys_share ORDER BY id')
   const flows = all('SELECT * FROM sys_flow ORDER BY id')
+  const roles = all('SELECT * FROM sys_role ORDER BY id')
 
   const records = {}
   for (const c of collections) {
@@ -62,6 +63,7 @@ export async function exportAll() {
     templates,
     shares,
     flows,
+    roles,
     records
   }
 }
@@ -262,6 +264,28 @@ export async function importAll(payload, { mode = 'replace' } = {}) {
       s.enabled ? 1 : 0
     ])
   }
+  for (const r of payload.roles || []) {
+    if (!r?.key) continue
+    if (get('SELECT id FROM sys_role WHERE key = ?', [r.key])) {
+      if (!r.is_system) {
+        run('UPDATE sys_role SET name=?, description=?, perms=? WHERE key=?', [
+          r.name,
+          r.description || '',
+          typeof r.perms === 'string' ? r.perms : JSON.stringify(r.perms || {}),
+          r.key
+        ])
+      }
+      continue
+    }
+    run('INSERT INTO sys_role (key,name,description,is_system,perms) VALUES (?,?,?,?,?)', [
+      r.key,
+      r.name || r.key,
+      r.description || '',
+      r.is_system ? 1 : 0,
+      typeof r.perms === 'string' ? r.perms : JSON.stringify(r.perms || {})
+    ])
+  }
+
   for (const f of payload.flows || []) {
     run(
       'INSERT INTO sys_flow (name,collection_name,event,`condition`,actions,schedule_minutes,enabled) VALUES (?,?,?,?,?,?,?)',

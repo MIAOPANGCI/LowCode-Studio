@@ -22,8 +22,11 @@
 
     <main class="share-body">
       <div v-if="error" class="card" style="padding: 50px">
-        <el-result icon="warning" title="链接不可用" :sub-title="error">
-          <template #extra><span class="tiny muted">请联系分享人重新生成链接</span></template>
+        <el-result icon="warning" :title="expired ? '链接已失效' : '链接不可用'" :sub-title="error">
+          <template #extra>
+            <div class="tiny muted">该分享可能已被删除、停用或到期，请联系分享人重新生成。</div>
+            <el-button style="margin-top: 14px" @click="reloadPage">重新加载</el-button>
+          </template>
         </el-result>
       </div>
 
@@ -61,7 +64,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api.js'
 import SchemaTable from '../components/SchemaTable.vue'
@@ -70,7 +73,9 @@ const route = useRoute()
 const token = ref(route.params.token)
 const page = ref(null)
 const error = ref('')
+const expired = ref(false)
 const loading = ref(true)
+let timer = null
 
 const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const renderMd = (text = '') =>
@@ -83,14 +88,41 @@ const renderMd = (text = '') =>
     .replace(/- (.*)$/gm, '<li>$1</li>')
     .replace(/\n/g, '<br/>')
 
+function reloadPage() {
+  location.reload()
+}
+
+async function checkAlive() {
+  try {
+    await api.shareStatus(token.value)
+  } catch (e) {
+    expired.value = true
+    page.value = null
+    error.value = e.message || '分享链接已失效'
+  }
+}
+
 onMounted(async () => {
   try {
     page.value = await api.sharePage(token.value)
   } catch (e) {
     error.value = e.message
+    expired.value = true
   } finally {
     loading.value = false
   }
+  // 每 10 秒检查一次，链接被删除/停用/到期后立即提示
+  timer = setInterval(checkAlive, 10000)
+  document.addEventListener('visibilitychange', onVisible)
+})
+
+function onVisible() {
+  if (!document.hidden) checkAlive()
+}
+
+onUnmounted(() => {
+  if (timer) clearInterval(timer)
+  document.removeEventListener('visibilitychange', onVisible)
 })
 </script>
 

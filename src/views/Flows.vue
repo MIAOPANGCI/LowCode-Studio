@@ -94,13 +94,46 @@
             <el-select v-model="c.op" size="small" style="width: 110px">
               <el-option v-for="o in OPERATORS" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
-            <el-input
-              v-if="!NO_VALUE_OPS.has(c.op)"
-              v-model="c.value"
-              size="small"
-              placeholder="值"
-              style="flex: 1"
-            />
+            <template v-if="!NO_VALUE_OPS.has(c.op)">
+              <template v-if="isCondDate(c)">
+                <el-select
+                  :model-value="isDynamicTime(c.value) ? 'dynamic' : 'fixed'"
+                  size="small"
+                  style="width: 104px"
+                  @update:model-value="(m) => setCondTimeMode(c, m)"
+                >
+                  <el-option label="固定日期" value="fixed" />
+                  <el-option label="动态时间" value="dynamic" />
+                </el-select>
+                <el-select v-if="isDynamicTime(c.value)" v-model="c.value" size="small" style="flex: 1">
+                  <el-option v-for="o in DYNAMIC_DATE_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+                </el-select>
+                <el-date-picker
+                  v-else
+                  v-model="c.value"
+                  type="date"
+                  value-format="YYYY-MM-DD"
+                  size="small"
+                  placeholder="选择日期"
+                  style="flex: 1"
+                />
+              </template>
+              <el-select
+                v-else-if="isCondOption(c)"
+                v-model="c.value"
+                size="small"
+                clearable
+                placeholder="选择值"
+                style="flex: 1"
+              >
+                <el-option v-for="o in condOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
+              </el-select>
+              <el-select v-else-if="isCondBool(c)" v-model="c.value" size="small" style="flex: 1">
+                <el-option label="是" :value="true" />
+                <el-option label="否" :value="false" />
+              </el-select>
+              <el-input v-else v-model="c.value" size="small" placeholder="值" style="flex: 1" />
+            </template>
             <span v-else class="grow" />
             <el-button link type="danger" size="small" @click="form.condition.conditions.splice(i, 1)">
               <el-icon><Close /></el-icon>
@@ -108,6 +141,9 @@
           </div>
           <div v-if="!form.condition.conditions.length" class="tiny muted">
             不填表示该表任何变化都触发。示例：合同金额 大于等于 500000。
+          </div>
+          <div v-else class="tiny muted">
+            日期类字段可以切换成「动态时间」，例如「签订日期 早于 30 天前」，规则会一直跟着今天走。
           </div>
         </div>
 
@@ -125,28 +161,111 @@
             </el-button>
           </div>
 
-          <div v-if="a.type === 'update'" class="row" style="gap: 8px">
-            <el-select v-model="a.field" size="small" placeholder="要修改的字段" style="width: 180px">
-              <el-option v-for="f in fields.filter((x) => !['image', 'file'].includes(x.type))" :key="f.name" :label="f.title" :value="f.name" />
-            </el-select>
-            <el-input v-model="a.value" size="small" placeholder="新值，可用 {{字段名}} 引用当前记录" style="flex: 1" />
+          <!-- 更新字段：按目标字段类型给编辑器，不用记格式 -->
+          <div v-if="a.type === 'update'" class="col" style="gap: 8px">
+            <div class="row" style="gap: 8px; flex-wrap: wrap">
+              <el-select
+                v-model="a.field"
+                size="small"
+                placeholder="要修改哪个字段"
+                style="width: 180px"
+                @change="() => { a.value = '' }"
+              >
+                <el-option
+                  v-for="f in fields.filter((x) => !['image', 'file', 'json'].includes(x.type))"
+                  :key="f.name"
+                  :label="f.title"
+                  :value="f.name"
+                />
+              </el-select>
+              <el-radio-group v-model="a.valueMode" size="small">
+                <el-radio-button value="fixed">填入固定值</el-radio-button>
+                <el-radio-button value="field">取触发记录的字段</el-radio-button>
+              </el-radio-group>
+            </div>
+
+            <template v-if="a.valueMode === 'field'">
+              <el-select v-model="a.value" size="small" placeholder="取哪个字段的值" style="width: 240px">
+                <el-option v-for="f in fields" :key="f.name" :label="f.title" :value="`{{${f.name}}}`" />
+              </el-select>
+              <div class="tiny muted">执行时会把该字段的值写入上面选中的字段</div>
+            </template>
+
+            <template v-else>
+              <el-select
+                v-if="isOptionField(a)"
+                v-model="a.value"
+                size="small"
+                clearable
+                placeholder="选择一个选项"
+                style="width: 240px"
+              >
+                <el-option v-for="o in optionsOf(a)" :key="o.value" :label="o.label" :value="o.value" />
+              </el-select>
+              <el-switch v-else-if="isBoolField(a)" v-model="a.value" active-text="是" inactive-text="否" />
+              <el-date-picker
+                v-else-if="isDateField(a)"
+                v-model="a.value"
+                :type="dateTypeOf(a)"
+                :value-format="dateTypeOf(a) === 'date' ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss'"
+                size="small"
+                placeholder="选择时间"
+                style="width: 240px"
+              />
+              <el-input-number
+                v-else-if="isNumField(a)"
+                v-model="a.value"
+                size="small"
+                controls-position="right"
+                placeholder="填写数字"
+                style="width: 240px"
+              />
+              <el-input v-else v-model="a.value" size="small" placeholder="填写内容" style="width: 300px" />
+              <div class="tiny muted">这里填的值会直接写入该字段</div>
+            </template>
           </div>
 
+          <!-- 执行脚本 -->
           <div v-else-if="a.type === 'script'" class="col">
-            <el-input v-model="a.code" type="textarea" :rows="6" class="code-area" placeholder="// 可用 record、db.update / db.insert / message()&#10;// 例：await db.update('customer', record.customer_id, { level: 'A' })" />
-            <div class="tiny muted" style="margin-top: 6px">脚本里请使用 await，例如 await db.update(...)</div>
+            <el-input
+              v-model="a.code"
+              type="textarea"
+              :rows="6"
+              class="code-area"
+              placeholder="// 可用 record（触发记录）、db.update / db.insert / message()&#10;// 例：await db.update('customer', record.customer_id, { level: 'A' })"
+            />
+            <div class="row" style="justify-content: space-between; margin-top: 6px">
+              <span class="tiny muted">脚本里请使用 await，例如 await db.update(...)</span>
+              <el-button link type="primary" size="small" @click="insertSample(a)">插入示例</el-button>
+            </div>
           </div>
 
-          <div v-else-if="a.type === 'request'" class="row" style="gap: 8px">
-            <el-select v-model="a.method" size="small" style="width: 100px">
-              <el-option label="POST" value="POST" />
-              <el-option label="GET" value="GET" />
-            </el-select>
-            <el-input v-model="a.url" size="small" placeholder="https://..." style="flex: 1" class="mono" />
+          <!-- 调用外部接口 -->
+          <div v-else-if="a.type === 'request'" class="col" style="gap: 8px">
+            <div class="row" style="gap: 8px">
+              <el-select v-model="a.method" size="small" style="width: 100px">
+                <el-option label="POST" value="POST" />
+                <el-option label="GET" value="GET" />
+              </el-select>
+              <el-input v-model="a.url" size="small" placeholder="https://example.com/webhook" style="flex: 1" class="mono" />
+            </div>
+            <div class="tiny muted">
+              系统会把触发记录以 JSON 发到该地址：<code class="mono">{ record: {...}, collection: "{{ form.collection_name }}" }</code>。
+              适合对接企业微信机器人、钉钉、自建接口；返回值只写入执行日志，可用于排查。
+            </div>
           </div>
 
-          <div v-else class="row">
-            <el-input v-model="a.message" size="small" placeholder="通知内容，可用 {{字段名}}" />
+          <!-- 通知 -->
+          <div v-else class="col" style="gap: 8px">
+            <el-input
+              v-model="a.message"
+              size="small"
+              placeholder="例如：合同「{{title}}」金额 {{amount}} 已创建，请及时审批"
+            />
+            <div class="tiny muted">
+              通知会写进本流程的执行日志（在「日志」里查看），模板里可以用 <code class="mono">{{字段名}}</code> 取触发记录的值。
+              需要发到微信/钉钉时，请改用「调用外部接口」。
+            </div>
           </div>
         </div>
         <el-button size="small" @click="addAction"><el-icon><Plus /></el-icon> 添加动作</el-button>
@@ -181,6 +300,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api.js'
 import { OPERATORS, NO_VALUE_OPS } from '../utils/rules.js'
+import { DYNAMIC_DATE_OPTIONS, isDynamicTime } from '../utils/dateExpr.js'
 
 const flows = ref([])
 const collections = ref([])
@@ -249,8 +369,32 @@ function addCondition() {
   form.condition.conditions.push({ field: '', op: 'eq', value: '' })
 }
 
+const condField = (c) => fields.value.find((f) => f.name === c.field)
+const isCondDate = (c) => ['date', 'datetime'].includes(condField(c)?.type)
+const isCondOption = (c) => ['select', 'multiselect'].includes(condField(c)?.type)
+const isCondBool = (c) => condField(c)?.type === 'boolean'
+const condOptions = (c) => condField(c)?.options || []
+
+function setCondTimeMode(c, mode) {
+  c.value = mode === 'dynamic' ? '{{today}}' : ''
+}
+
 function addAction() {
-  form.actions.push({ type: 'update', field: '', value: '' })
+  form.actions.push({ type: 'update', field: '', value: '', valueMode: 'fixed' })
+}
+
+const fieldOf = (a) => fields.value.find((f) => f.name === a.field)
+const isOptionField = (a) => ['select', 'multiselect'].includes(fieldOf(a)?.type)
+const isBoolField = (a) => fieldOf(a)?.type === 'boolean'
+const isDateField = (a) => ['date', 'datetime'].includes(fieldOf(a)?.type)
+const isNumField = (a) => ['number', 'money', 'percent', 'integer', 'rating'].includes(fieldOf(a)?.type)
+const optionsOf = (a) => fieldOf(a)?.options || []
+const dateTypeOf = (a) => (fieldOf(a)?.type === 'datetime' ? 'datetime' : 'date')
+
+function insertSample(a) {
+  a.code = `// 触发记录：record.id / record.字段名
+await db.update('${form.collection_name}', record.id, { 字段标识: '新值' })
+message('已完成自动化处理')`
 }
 
 async function save() {

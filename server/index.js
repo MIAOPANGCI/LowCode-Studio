@@ -42,6 +42,7 @@ import {
   authenticate,
   authRequired,
   requireWrite,
+  requireDesign,
   requireAdmin,
   signToken,
   verifyPassword,
@@ -50,7 +51,20 @@ import {
   listUsers,
   hashPassword,
   ensureDefaultUsers,
-  ROLES
+  ensureDefaultRoles,
+  listRoles,
+  getRole,
+  saveRole,
+  deleteRole,
+  permsOf,
+  canWrite,
+  canDesign,
+  canExport,
+  allowedMenus,
+  canSeePage,
+  pagePerm,
+  filterBlocksForUser,
+  MENU_LABEL
 } from './auth.js'
 import { exportAll, importAll } from './backup.js'
 import {
@@ -145,7 +159,8 @@ app.post('/api/auth/login', wrap((req) => {
   run("UPDATE sys_user SET last_login = datetime('now','localtime') WHERE id = ?", [user.id])
   return {
     token: signToken({ uid: user.id, role: user.role, name: user.name }),
-    user: publicUser(user)
+    user: publicUser(user),
+    menus: allowedMenus(user)
   }
 }))
 
@@ -196,6 +211,12 @@ app.get('/api/share/:token/data/:name', wrap(async (req) => {
   return listRecords(req.params.name, req.query)
 }))
 
+app.get('/api/share/:token/status', wrap((req) => {
+  const share = shareOf(req.params.token)
+  assert(share, '分享链接已失效', 404)
+  return { ok: true, expires_at: share.expires_at, enabled: !!share.enabled }
+}))
+
 app.get('/api/share/:token/fields/:name', wrap((req) => {
   const share = shareOf(req.params.token)
   assert(share, '分享链接无效或已过期', 404)
@@ -234,14 +255,26 @@ app.get('/api/share/:token/export/:name', wrap(async (req, res) => {
 /* -------------------------------------------------------------------------- */
 app.use('/api', authRequired)
 
-app.get('/api/auth/me', wrap((req) => ({ user: req.user, roles: ROLES })))
+app.get('/api/auth/me', wrap((req) => ({
+  user: req.user,
+  roles: listRoles(),
+  menus: allowedMenus(req.user),
+  menuLabels: MENU_LABEL
+})))
 
 /* -------------------------------- 元信息 --------------------------------- */
-app.get('/api/meta', wrap(async () => ({
+app.get('/api/meta', wrap(async (req) => ({
   collections: await listCollections(),
-  pages: all('SELECT * FROM sys_page ORDER BY sort, id'),
-  roles: ROLES,
-  datasources: listDatasources().map((d) => ({ name: d.name, title: d.title, type: d.type }))
+  pages: all('SELECT * FROM sys_page ORDER BY sort, id').filter((p) => canSeePage(req.user, p.id)),
+  roles: listRoles().map((r) => ({ key: r.key, name: r.name, description: r.description, is_system: r.is_system })),
+  datasources: listDatasources().map((d) => ({ name: d.name, title: d.title, type: d.type })),
+  me: {
+    role: req.user.role,
+    roleName: req.user.role_name,
+    perms: permsOf(req.user),
+    menus: allowedMenus(req.user),
+    menuLabels: MENU_LABEL
+  }
 })))
 
 app.get('/api/stats', wrap(async () => {
@@ -261,7 +294,7 @@ app.get('/api/field-types', wrap(() =>
 ))
 
 /* -------------------------------- 集合 ---------------------------------- */
-app.post('/api/collections', requireWrite, wrap(async (req) => {
+app.post('/api/collections', requireDesign, wrap(async (req) => {
   const { name, title, description = '', icon = 'Grid', datasource = 'default', fields = [] } = req.body || {}
   assert(isValidName(name), '标识需为小写字母开头，仅含小写字母、数字、下划线（2-40 位）')
   assert(title && String(title).trim(), '请填写数据表名称')
@@ -302,7 +335,7 @@ app.post('/api/collections', requireWrite, wrap(async (req) => {
   return { ok: true, collection: getCollection(name) }
 }))
 
-app.put('/api/collections/:name', requireWrite, wrap(async (req) => {
+app.put('/api/collections/:name', requireDesign, wrap(async (req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
   const { title, description, icon, sort, datasource } = req.body || {}
@@ -317,7 +350,7 @@ app.put('/api/collections/:name', requireWrite, wrap(async (req) => {
   return { ok: true, collection: getCollection(col.name) }
 }))
 
-app.delete('/api/collections/:name', requireWrite, wrap(async (req) => {
+app.delete('/api/collections/:name', requireDesign, wrap(async (req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
   await dropPhysicalTable(col.name)
@@ -336,7 +369,7 @@ app.get('/api/collections/:name', wrap((req) => {
 
 app.get('/api/collections/:name/fields', wrap((req) => getFields(req.params.name)))
 
-app.post('/api/collections/:name/fields', requireWrite, wrap(async (req) => {
+app.post('/api/collections/:name/fields', requireDesign, wrap(async (req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
   const f = req.body || {}
@@ -368,7 +401,7 @@ app.post('/api/collections/:name/fields', requireWrite, wrap(async (req) => {
   return { ok: true, collection: getCollection(col.name) }
 }))
 
-app.put('/api/collections/:name/fields/:field', requireWrite, wrap(async (req) => {
+app.put('/api/collections/:name/fields/:field', requireDesign, wrap(async (req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
   const old = getField(col.name, req.params.field)
@@ -401,7 +434,7 @@ app.put('/api/collections/:name/fields/:field', requireWrite, wrap(async (req) =
   return { ok: true, collection: getCollection(col.name) }
 }))
 
-app.delete('/api/collections/:name/fields/:field', requireWrite, wrap(async (req) => {
+app.delete('/api/collections/:name/fields/:field', requireDesign, wrap(async (req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
   const f = getField(col.name, req.params.field)
@@ -411,7 +444,7 @@ app.delete('/api/collections/:name/fields/:field', requireWrite, wrap(async (req
   return { ok: true, collection: getCollection(col.name) }
 }))
 
-app.put('/api/collections/:name/fields-order', requireWrite, wrap((req) => {
+app.put('/api/collections/:name/fields-order', requireDesign, wrap((req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
   const ids = req.body?.ids || []
@@ -467,22 +500,25 @@ app.post('/api/datasources/test', requireAdmin, wrap(async (req) => {
 }))
 
 /* ------------------------------- 页面 / 区块 ------------------------------ */
-app.get('/api/pages', wrap(() => all(`
+app.get('/api/pages', wrap((req) => all(`
   SELECT p.*, (SELECT COUNT(*) FROM sys_block b WHERE b.page_id = p.id) AS block_count
   FROM sys_page p ORDER BY p.sort, p.id
-`)))
+`).filter((p) => canSeePage(req.user, p.id))))
 
 app.get('/api/pages/:id', wrap((req) => {
   const page = get('SELECT * FROM sys_page WHERE id = ?', [req.params.id])
   assert(page, '页面不存在', 404)
-  page.blocks = all('SELECT * FROM sys_block WHERE page_id = ? ORDER BY sort, id', [page.id]).map((b) => ({
+  assert(canSeePage(req.user, page.id), '当前角色无权访问该页面', 403)
+  const blocks = all('SELECT * FROM sys_block WHERE page_id = ? ORDER BY sort, id', [page.id]).map((b) => ({
     ...b,
     config: parseJSON(b.config, {})
   }))
+  page.blocks = filterBlocksForUser(req.user, page.id, blocks)
+  page.perms = pagePerm(req.user, page.id)
   return page
 }))
 
-app.post('/api/pages', requireWrite, wrap((req) => {
+app.post('/api/pages', requireDesign, wrap((req) => {
   const { name, title, icon = 'Document', is_home = 0 } = req.body || {}
   assert(title && String(title).trim(), '请填写页面名称')
   const sort = (get('SELECT MAX(sort) AS m FROM sys_page')?.m || 0) + 1
@@ -498,7 +534,7 @@ app.post('/api/pages', requireWrite, wrap((req) => {
   return { ok: true, page: get('SELECT * FROM sys_page WHERE id = ?', [id]) }
 }))
 
-app.put('/api/pages/:id', requireWrite, wrap((req) => {
+app.put('/api/pages/:id', requireDesign, wrap((req) => {
   const page = get('SELECT * FROM sys_page WHERE id = ?', [req.params.id])
   assert(page, '页面不存在', 404)
   const { name, title, icon, sort, is_home } = req.body || {}
@@ -514,14 +550,14 @@ app.put('/api/pages/:id', requireWrite, wrap((req) => {
   return { ok: true, page: get('SELECT * FROM sys_page WHERE id = ?', [page.id]) }
 }))
 
-app.delete('/api/pages/:id', requireWrite, wrap((req) => {
+app.delete('/api/pages/:id', requireDesign, wrap((req) => {
   run('DELETE FROM sys_block WHERE page_id = ?', [req.params.id])
   run('DELETE FROM sys_share WHERE page_id = ?', [req.params.id])
   run('DELETE FROM sys_page WHERE id = ?', [req.params.id])
   return { ok: true }
 }))
 
-app.post('/api/pages/:id/blocks', requireWrite, wrap((req) => {
+app.post('/api/pages/:id/blocks', requireDesign, wrap((req) => {
   const page = get('SELECT * FROM sys_page WHERE id = ?', [req.params.id])
   assert(page, '页面不存在', 404)
   const { type = 'table', title = '', collection_name = '', config = {} } = req.body || {}
@@ -537,7 +573,7 @@ app.post('/api/pages/:id/blocks', requireWrite, wrap((req) => {
   return { ok: true, id: Number(res.lastInsertRowid) }
 }))
 
-app.put('/api/blocks/:id', requireWrite, wrap((req) => {
+app.put('/api/blocks/:id', requireDesign, wrap((req) => {
   const block = get('SELECT * FROM sys_block WHERE id = ?', [req.params.id])
   assert(block, '区块不存在', 404)
   const { type, title, collection_name, config } = req.body || {}
@@ -551,12 +587,12 @@ app.put('/api/blocks/:id', requireWrite, wrap((req) => {
   return { ok: true }
 }))
 
-app.delete('/api/blocks/:id', requireWrite, wrap((req) => {
+app.delete('/api/blocks/:id', requireDesign, wrap((req) => {
   run('DELETE FROM sys_block WHERE id = ?', [req.params.id])
   return { ok: true }
 }))
 
-app.put('/api/pages/:id/blocks-order', requireWrite, wrap((req) => {
+app.put('/api/pages/:id/blocks-order', requireDesign, wrap((req) => {
   const ids = req.body?.ids || []
   ids.forEach((id, i) => run('UPDATE sys_block SET sort=? WHERE id=?', [i + 1, id]))
   return { ok: true }
@@ -580,6 +616,7 @@ app.get('/api/data/:name/options', wrap(async (req) => {
 }))
 
 app.get('/api/data/:name/export', wrap(async (req, res) => {
+  assert(canExport(req.user), '当前角色无权导出数据', 403)
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
   let template = null
@@ -599,7 +636,7 @@ app.post('/api/data/:name/action', wrap(async (req) => {
   assert(col, '数据表不存在', 404)
   const { action, ids, recordId, payload } = req.body || {}
   assert(action, '缺少操作配置')
-  if (req.user.role === 'viewer' && !['refresh'].includes(action.type)) {
+  if (!canWrite(req.user) && !['refresh'].includes(action.type)) {
     const e = new Error('当前角色为只读，无权执行该操作')
     e.status = 403
     throw e
@@ -677,7 +714,7 @@ app.post('/api/upload', requireWrite, wrap((req) => {
 /* ------------------------------ 导出模板 -------------------------------- */
 app.get('/api/templates', wrap(() => all('SELECT * FROM sys_export_template ORDER BY id DESC').map((t) => ({ ...t, config: parseJSON(t.config, {}) }))))
 
-app.post('/api/templates', requireWrite, wrap((req) => {
+app.post('/api/templates', requireDesign, wrap((req) => {
   const { name, collection_name, config = {} } = req.body || {}
   assert(name && collection_name, '请填写模板名称与数据表')
   const r = run('INSERT INTO sys_export_template (name,collection_name,config) VALUES (?,?,?)', [
@@ -688,7 +725,7 @@ app.post('/api/templates', requireWrite, wrap((req) => {
   return { ok: true, id: Number(r.lastInsertRowid) }
 }))
 
-app.put('/api/templates/:id', requireWrite, wrap((req) => {
+app.put('/api/templates/:id', requireDesign, wrap((req) => {
   const t = get('SELECT * FROM sys_export_template WHERE id = ?', [req.params.id])
   assert(t, '模板不存在', 404)
   run('UPDATE sys_export_template SET name=?, collection_name=?, config=? WHERE id=?', [
@@ -700,7 +737,7 @@ app.put('/api/templates/:id', requireWrite, wrap((req) => {
   return { ok: true }
 }))
 
-app.delete('/api/templates/:id', requireWrite, wrap((req) => {
+app.delete('/api/templates/:id', requireDesign, wrap((req) => {
   run('DELETE FROM sys_export_template WHERE id = ?', [req.params.id])
   return { ok: true }
 }))
@@ -712,11 +749,15 @@ app.get('/api/shares', wrap(() => all(`
 `).map((s) => ({ ...s, enabled: !!s.enabled, expired: s.expires_at ? new Date(s.expires_at.replace(' ', 'T')).getTime() < Date.now() : false }))))
 
 app.post('/api/shares', requireWrite, wrap((req) => {
-  const { page_id, hours = 24 } = req.body || {}
+  const { page_id, hours = 24, expires_at: expiresAtInput } = req.body || {}
   const page = get('SELECT * FROM sys_page WHERE id = ?', [page_id])
   assert(page, '页面不存在', 404)
   const token = crypto.randomBytes(12).toString('hex')
-  const expiresAt = hours === 0 ? null : localDateTime(new Date(Date.now() + Number(hours) * 3600 * 1000))
+  const expiresAt = expiresAtInput
+    ? String(expiresAtInput).replace('T', ' ').slice(0, 19)
+    : Number(hours) === 0
+      ? null
+      : localDateTime(new Date(Date.now() + Number(hours) * 3600 * 1000))
   const r = run('INSERT INTO sys_share (page_id,token,expires_at,created_by,enabled) VALUES (?,?,?,?,1)', [
     page.id,
     token,
@@ -724,6 +765,24 @@ app.post('/api/shares', requireWrite, wrap((req) => {
     req.user.name
   ])
   return { ok: true, id: Number(r.lastInsertRowid), token, expires_at: expiresAt, url: `/s/${token}` }
+}))
+
+app.put('/api/shares/:id', requireWrite, wrap((req) => {
+  const share = get('SELECT * FROM sys_share WHERE id = ?', [req.params.id])
+  assert(share, '分享不存在', 404)
+  const { hours, enabled, expires_at: expiresAtInput } = req.body || {}
+  let expiresAt = share.expires_at
+  if (expiresAtInput !== undefined) {
+    expiresAt = expiresAtInput ? String(expiresAtInput).replace('T', ' ').slice(0, 19) : null
+  } else if (hours !== undefined) {
+    expiresAt = Number(hours) === 0 ? null : localDateTime(new Date(Date.now() + Number(hours) * 3600 * 1000))
+  }
+  run('UPDATE sys_share SET expires_at = ?, enabled = ? WHERE id = ?', [
+    expiresAt,
+    enabled === undefined ? share.enabled : enabled ? 1 : 0,
+    share.id
+  ])
+  return { ok: true }
 }))
 
 app.delete('/api/shares/:id', requireWrite, wrap((req) => {
@@ -759,7 +818,7 @@ app.post('/api/users', requireAdmin, wrap((req) => {
   const { username, password, name, role = 'viewer' } = req.body || {}
   assert(/^[a-zA-Z0-9_]{3,20}$/.test(username || ''), '用户名需 3-20 位字母数字下划线')
   assert((password || '').length >= 6, '密码至少 6 位')
-  assert(['admin', 'manager', 'viewer'].includes(role), '角色不合法')
+  assert(getRole(role), '角色不存在')
   assert(!findUser(username), '用户名已存在')
   const r = run('INSERT INTO sys_user (username,password,name,role,status) VALUES (?,?,?,?,1)', [
     username,
@@ -774,6 +833,11 @@ app.put('/api/users/:id', requireAdmin, wrap((req) => {
   const u = get('SELECT * FROM sys_user WHERE id = ?', [req.params.id])
   assert(u, '用户不存在', 404)
   const { name, role, status, password } = req.body || {}
+  if (role && !getRole(role)) {
+    const e = new Error('角色不存在')
+    e.status = 400
+    throw e
+  }
   if (role && u.role === 'admin' && role !== 'admin') {
     const admins = get("SELECT COUNT(*) AS n FROM sys_user WHERE role = 'admin' AND status = 1")?.n
     assert(admins > 1, '至少保留一个管理员账号')
@@ -801,6 +865,36 @@ app.delete('/api/users/:id', requireAdmin, wrap((req) => {
   }
   run('DELETE FROM sys_user WHERE id = ?', [u.id])
   return { ok: true }
+}))
+
+/* -------------------------------- 角色 ---------------------------------- */
+app.get('/api/roles', requireAdmin, wrap(() => listRoles()))
+
+app.post('/api/roles', requireAdmin, wrap((req) => saveRole(req.body)))
+
+app.put('/api/roles/:key', requireAdmin, wrap((req) => saveRole(req.body, req.params.key)))
+
+app.delete('/api/roles/:key', requireAdmin, wrap((req) => {
+  deleteRole(req.params.key)
+  return { ok: true }
+}))
+
+/** 权限矩阵需要的目录：页面 → 区块 → 操作类型 */
+app.get('/api/permissions/catalog', requireAdmin, wrap(() => {
+  return all('SELECT * FROM sys_page ORDER BY sort, id').map((p) => {
+    const blocks = all('SELECT * FROM sys_block WHERE page_id = ? ORDER BY sort, id', [p.id]).map((b) => {
+      const cfg = parseJSON(b.config, {})
+      const types = [...new Set((cfg.actions || []).map((a) => a.type))]
+      return {
+        id: b.id,
+        title: b.title || b.type,
+        type: b.type,
+        collection: b.collection_name,
+        actionTypes: types
+      }
+    })
+    return { id: p.id, title: p.title, icon: p.icon, blocks }
+  })
 }))
 
 /* -------------------------------- 设置 ---------------------------------- */
@@ -908,6 +1002,7 @@ if (fs.existsSync(dist)) {
 
 app.use((err, req, res, next) => fail(res, err))
 
+ensureDefaultRoles()
 ensureDefaultUsers()
 try {
   await ensureSeed()

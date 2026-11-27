@@ -17,17 +17,17 @@
         <router-link to="/" class="nav-item" :class="{ active: route.name === 'dashboard' }">
           <el-icon><HomeFilled /></el-icon> 工作台
         </router-link>
-        <router-link to="/modeling" class="nav-item" :class="{ active: route.name === 'modeling' }">
+        <router-link v-if="hasMenu('modeling')" to="/modeling" class="nav-item" :class="{ active: route.name === 'modeling' }">
           <el-icon><Coin /></el-icon> 数据建模
           <span class="grow" />
           <span class="tiny" style="color: #66718a">{{ meta.collections.length }}</span>
         </router-link>
-        <router-link to="/designer" class="nav-item" :class="{ active: route.name === 'designer' || route.name === 'designerList' }">
+        <router-link v-if="hasMenu('designer')" to="/designer" class="nav-item" :class="{ active: route.name === 'designer' || route.name === 'designerList' }">
           <el-icon><Grid /></el-icon> 页面设计
           <span class="grow" />
           <span class="tiny" style="color: #66718a">{{ pages.length }}</span>
         </router-link>
-        <router-link to="/flows" class="nav-item" :class="{ active: route.name === 'flows' }">
+        <router-link v-if="hasMenu('flows')" to="/flows" class="nav-item" :class="{ active: route.name === 'flows' }">
           <el-icon><MagicStick /></el-icon> 自动化流程
         </router-link>
 
@@ -103,7 +103,7 @@ import { ref, computed, watch, provide, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from './api.js'
-import { auth, clearAuth, isAdmin, canWrite, ROLE_LABEL } from './auth.js'
+import { auth, clearAuth, isAdmin, canWrite, hasMenu, syncPerms, ROLE_LABEL } from './auth.js'
 import { applyTheme } from './theme.js'
 
 const route = useRoute()
@@ -113,7 +113,7 @@ const meta = ref({ collections: [], pages: [] })
 const settings = ref({ title: 'LowCode Studio', logo: '', theme: 'auto', accent: '#3b6cf6' })
 const version = ref('0.2.0')
 
-const roleLabel = computed(() => ROLE_LABEL[auth.user?.role] || '')
+const roleLabel = computed(() => auth.user?.role_name || ROLE_LABEL[auth.user?.role] || '')
 const crumbTitle = computed(() => {
   if (route.name === 'runtime') {
     return pages.value.find((p) => String(p.id) === String(route.params.id))?.title || '应用页面'
@@ -127,6 +127,7 @@ async function load() {
     const [m, p] = await Promise.all([api.meta(), api.pages()])
     meta.value = m
     pages.value = p
+    if (m.me) syncPerms(m.me)
   } catch (e) {
     console.error(e)
   }

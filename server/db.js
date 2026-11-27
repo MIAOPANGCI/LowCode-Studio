@@ -87,6 +87,16 @@ CREATE TABLE IF NOT EXISTS sys_user (
   last_login  TEXT
 );
 
+CREATE TABLE IF NOT EXISTS sys_role (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  key         TEXT UNIQUE NOT NULL,
+  name        TEXT NOT NULL,
+  description TEXT DEFAULT '',
+  is_system   INTEGER DEFAULT 0,
+  perms       TEXT DEFAULT '{}',
+  created_at  TEXT DEFAULT (datetime('now','localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS sys_setting (
   key   TEXT PRIMARY KEY,
   value TEXT

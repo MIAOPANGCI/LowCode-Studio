@@ -7,6 +7,21 @@
     @update:model-value="$emit('update:modelValue', $event)"
   >
     <el-form :model="form" label-position="top">
+      <el-form-item label="从常用预设开始（可选）">
+        <el-select
+          :model-value="presetKey"
+          placeholder="选择一个常用按钮，自动填好配置"
+          clearable
+          style="width: 100%"
+          @update:model-value="applyPreset"
+        >
+          <el-option v-for="p in PRESETS" :key="p.key" :label="p.label" :value="p.key">
+            <span>{{ p.label }}</span>
+            <span class="tiny muted" style="float: right">{{ p.desc }}</span>
+          </el-option>
+        </el-select>
+      </el-form-item>
+
       <div class="form-grid">
         <el-form-item label="按钮文字" required>
           <el-input v-model="form.title" placeholder="例如：批量审核" @input="autoKey" />
@@ -118,7 +133,105 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue', 'save'])
 
-const icons = ['Plus', 'Edit', 'Delete', 'Download', 'Refresh', 'Star', 'Check', 'Upload', 'Setting', 'Promotion', 'Printer', 'Search']
+const presetKey = ref('')
+
+const PRESETS = [
+  {
+    key: 'create',
+    label: '新建',
+    desc: '工具栏 · 打开空白表单',
+    data: { title: '新建', type: 'create', scope: 'toolbar', style: 'primary', icon: 'Plus', confirm: '' }
+  },
+  {
+    key: 'edit',
+    label: '编辑',
+    desc: '行内 · 打开表单',
+    data: { title: '编辑', type: 'edit', scope: 'row', style: 'primary', icon: '', confirm: '' }
+  },
+  {
+    key: 'delete',
+    label: '删除',
+    desc: '行内 · 二次确认',
+    data: { title: '删除', type: 'delete', scope: 'row', style: 'danger', icon: '', confirm: '确定删除该记录？' }
+  },
+  {
+    key: 'bulkDelete',
+    label: '批量删除',
+    desc: '工具栏 · 删除选中',
+    data: { title: '批量删除', type: 'bulkDelete', scope: 'toolbar', style: 'default', icon: 'Delete', confirm: '确定删除选中的记录？' }
+  },
+  {
+    key: 'export',
+    label: '导出',
+    desc: '工具栏 · 可选模板',
+    data: { title: '导出', type: 'export', scope: 'toolbar', style: 'default', icon: 'Download', confirm: '' }
+  },
+  {
+    key: 'refresh',
+    label: '刷新',
+    desc: '工具栏 · 重新加载',
+    data: { title: '刷新', type: 'refresh', scope: 'toolbar', style: 'default', icon: 'Refresh', confirm: '' }
+  },
+  {
+    key: 'approve',
+    label: '提交审核',
+    desc: '工具栏 · 批量改状态（脚本）',
+    data: {
+      title: '提交审核',
+      type: 'script',
+      scope: 'toolbar',
+      style: 'success',
+      icon: 'Check',
+      confirm: '确定把选中的记录提交审核？',
+      script: `if (!ids.length) throw new Error('请先选择记录')
+for (const id of ids) {
+  await db.run('UPDATE 表名 SET 状态字段 = ? WHERE id = ?', ['待审核', id])
+}
+message('已提交 ' + ids.length + ' 条')
+return { affected: ids.length }`
+    }
+  },
+  {
+    key: 'done',
+    label: '标记完成',
+    desc: '行内 · 单条改状态（脚本）',
+    data: {
+      title: '标记完成',
+      type: 'script',
+      scope: 'row',
+      style: 'default',
+      icon: 'Select',
+      confirm: '',
+      script: `await db.run('UPDATE 表名 SET 状态字段 = ? WHERE id = ?', ['已完成', recordId])
+message('已标记完成')`
+    }
+  },
+  {
+    key: 'noop',
+    label: '占位按钮',
+    desc: '先占位，后补逻辑',
+    data: { title: '按钮', type: 'noop', scope: 'toolbar', style: 'default', icon: '', confirm: '' }
+  }
+]
+
+function applyPreset(key) {
+  presetKey.value = key
+  const preset = PRESETS.find((p) => p.key === key)
+  if (!preset) return
+  Object.assign(form, {
+    key: '',
+    title: preset.data.title,
+    type: preset.data.type,
+    scope: preset.data.scope,
+    style: preset.data.style,
+    icon: preset.data.icon,
+    confirm: preset.data.confirm
+  })
+  scriptCode.value = preset.data.script || ''
+  showResult.value = false
+}
+
+const icons = ['Plus', 'Edit', 'Delete', 'Download', 'Refresh', 'Star', 'Check', 'Upload', 'Setting', 'Promotion', 'Printer', 'Search', 'Select']
 const actionTypes = [
   { value: 'create', label: '新建记录（打开表单）' },
   { value: 'edit', label: '编辑记录（打开表单）' },
@@ -144,6 +257,7 @@ watch(
   (v) => {
     if (!v) return
     Object.assign(form, blank())
+    presetKey.value = ''
     scriptCode.value = ''
     showResult.value = false
     Object.assign(req, { url: '', method: 'POST', successMessage: '' })

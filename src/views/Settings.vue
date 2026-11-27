@@ -251,30 +251,79 @@
           </div>
         </div>
 
-        <div class="card" style="margin-top: 16px">
+      </el-tab-pane>
+
+      <!-- 分享链接 -->
+      <el-tab-pane label="分享链接" name="shares">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="分享链接只读、可设有效期。删除或停用后，已经打开的页面会在 10 秒内自动提示失效。"
+          style="margin-bottom: 14px"
+        />
+        <div class="card">
           <div class="card-head">
-            <div class="card-title">分享链接 <span class="card-sub">只读、可设有效期</span></div>
+            <div class="card-title">分享链接 <span class="card-sub">{{ shares.length }} 条</span></div>
+            <div class="row" style="gap: 8px">
+              <el-button size="small" @click="loadShares">刷新</el-button>
+              <el-button type="primary" size="small" @click="openShare(null)">
+                <el-icon style="margin-right: 3px"><Plus /></el-icon>新建分享
+              </el-button>
+            </div>
           </div>
           <el-table :data="shares" style="width: 100%">
-            <el-table-column label="页面" min-width="150">
-              <template #default="{ row }">{{ row.page_title || `#${row.page_id}` }}</template>
+            <el-table-column label="页面" min-width="160">
+              <template #default="{ row }">
+                <div style="font-weight: 550">{{ row.page_title || `#${row.page_id}` }}</div>
+                <div class="tiny mono muted">/s/{{ row.token }}</div>
+              </template>
             </el-table-column>
-            <el-table-column label="有效期" width="200">
+            <el-table-column label="有效期" width="210">
               <template #default="{ row }">
                 <span class="tiny" :style="{ color: row.expired ? '#f56c6c' : '' }">
                   {{ row.expires_at || '永久有效' }}{{ row.expired ? '（已过期）' : '' }}
                 </span>
               </template>
             </el-table-column>
-            <el-table-column prop="created_by" label="创建人" width="120" />
-            <el-table-column label="操作" width="180" align="right">
+            <el-table-column label="状态" width="90">
               <template #default="{ row }">
-                <el-button link type="primary" size="small" :disabled="row.expired" @click="copyShare(row)">复制链接</el-button>
+                <el-tag size="small" :type="!row.enabled ? 'info' : row.expired ? 'warning' : 'success'" effect="plain">
+                  {{ !row.enabled ? '已停用' : row.expired ? '已过期' : '生效中' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="created_by" label="创建人" width="110" />
+            <el-table-column label="操作" width="260" align="right">
+              <template #default="{ row }">
+                <el-button link type="primary" size="small" @click="copyShare(row)">复制</el-button>
+                <el-button link size="small" @click="openShare(row)">改有效期</el-button>
+                <el-button link size="small" @click="toggleShare(row)">{{ row.enabled ? '停用' : '启用' }}</el-button>
                 <el-button link type="danger" size="small" @click="removeShare(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
         </div>
+
+        <el-dialog v-model="shareDlg" :title="editingShare ? '修改有效期' : '新建分享'" width="520px">
+          <el-form label-position="top">
+            <el-form-item v-if="!editingShare" label="选择页面" required>
+              <el-select v-model="shareForm.page_id" placeholder="要分享的页面" style="width: 100%">
+                <el-option v-for="p in allPages" :key="p.id" :label="p.title" :value="p.id" />
+              </el-select>
+            </el-form-item>
+            <el-form-item v-else label="页面">
+              <el-input :model-value="editingShare.page_title || `#${editingShare.page_id}`" disabled />
+            </el-form-item>
+            <el-form-item label="有效期">
+              <ExpiryPicker v-model="shareForm.expiry" />
+            </el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button @click="shareDlg = false">取消</el-button>
+            <el-button type="primary" :loading="shareSaving" @click="saveShare">{{ editingShare ? '保存' : '生成链接' }}</el-button>
+          </template>
+        </el-dialog>
       </el-tab-pane>
 
       <!-- 版本 -->
@@ -293,7 +342,9 @@
               </div>
               <div class="row" style="gap: 8px; margin-top: 14px">
                 <el-button :loading="checking" @click="checkUpdate">检查更新</el-button>
-                <el-button type="primary" :loading="updating" @click="applyUpdate">立即更新</el-button>
+                <el-button v-if="updateInfo?.behind" type="primary" :loading="updating" @click="applyUpdate">
+                  立即更新
+                </el-button>
               </div>
               <div v-if="updateInfo" class="update-box">
                 <div class="tiny" style="margin-bottom: 6px">
@@ -326,6 +377,7 @@ import { ref, reactive, onMounted, inject } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api.js'
 import FileUploader from '../components/FileUploader.vue'
+import ExpiryPicker from '../components/ExpiryPicker.vue'
 import { applyTheme } from '../theme.js'
 
 const tab = ref('theme')
@@ -502,6 +554,11 @@ async function removeDs(row) {
 const fileInput = ref()
 const importResult = ref('')
 const shares = ref([])
+const allPages = ref([])
+const shareDlg = ref(false)
+const editingShare = ref(null)
+const shareSaving = ref(false)
+const shareForm = reactive({ page_id: null, expiry: { hours: 24, expiresAt: '' } })
 
 function downloadBackup() {
   window.open(api.backupExportUrl(), '_blank')
@@ -533,6 +590,49 @@ async function onImportFile(e) {
 
 async function loadShares() {
   shares.value = await api.shares()
+}
+
+function openShare(row) {
+  editingShare.value = row || null
+  shareForm.page_id = row?.page_id || allPages.value[0]?.id || null
+  shareForm.expiry = { hours: 24, expiresAt: '' }
+  shareDlg.value = true
+}
+
+async function saveShare() {
+  if (!editingShare.value && !shareForm.page_id) return ElMessage.warning('请选择页面')
+  if (shareForm.expiry.expiresAt && new Date(shareForm.expiry.expiresAt.replace(' ', 'T')).getTime() < Date.now()) {
+    return ElMessage.warning('到期时间必须晚于现在')
+  }
+  shareSaving.value = true
+  try {
+    const payload = shareForm.expiry.expiresAt
+      ? { expires_at: shareForm.expiry.expiresAt }
+      : { hours: Number(shareForm.expiry.hours) }
+    if (editingShare.value) {
+      await api.updateShare(editingShare.value.id, payload)
+      ElMessage.success('有效期已更新')
+    } else {
+      const res = await api.createShare({ page_id: shareForm.page_id, ...payload })
+      ElMessage.success('链接已生成：' + location.origin + res.url)
+    }
+    shareDlg.value = false
+    await loadShares()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    shareSaving.value = false
+  }
+}
+
+async function toggleShare(row) {
+  try {
+    await api.updateShare(row.id, { enabled: !row.enabled })
+    ElMessage.success(row.enabled ? '已停用，已打开的页面将失效' : '已启用')
+    await loadShares()
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
 }
 
 async function copyShare(row) {
@@ -601,6 +701,7 @@ onMounted(async () => {
     api.changelog()
   ])
   collections.value = meta.collections
+  allPages.value = meta.pages
   Object.assign(themeForm, s)
   templates.value = tpl
   datasources.value = ds

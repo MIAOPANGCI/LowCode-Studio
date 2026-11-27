@@ -40,15 +40,34 @@
             <el-option label="是" :value="true" />
             <el-option label="否" :value="false" />
           </el-select>
-          <el-date-picker
-            v-else-if="isDateField(c)"
-            v-model="c.value"
-            type="date"
-            value-format="YYYY-MM-DD"
-            size="small"
-            placeholder="选择日期"
-            style="flex: 1"
-          />
+          <template v-else-if="isDateField(c)">
+            <el-select
+              :model-value="isDynamicTime(c.value) ? 'dynamic' : 'fixed'"
+              size="small"
+              style="width: 104px"
+              @update:model-value="(m) => setTimeMode(c, m)"
+            >
+              <el-option label="固定日期" value="fixed" />
+              <el-option label="动态时间" value="dynamic" />
+            </el-select>
+            <el-select
+              v-if="isDynamicTime(c.value)"
+              v-model="c.value"
+              size="small"
+              style="flex: 1; min-width: 130px"
+            >
+              <el-option v-for="o in DYNAMIC_DATE_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+            </el-select>
+            <el-date-picker
+              v-else
+              v-model="c.value"
+              :type="dateTypeOf(c)"
+              :value-format="dateTypeOf(c) === 'date' ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss'"
+              size="small"
+              placeholder="选择日期"
+              style="flex: 1"
+            />
+          </template>
           <el-input-number
             v-else-if="isNumField(c)"
             v-model="c.value"
@@ -116,8 +135,9 @@
 </template>
 
 <script setup>
-import { reactive, computed, watch } from 'vue'
+import { reactive, computed, watch, nextTick } from 'vue'
 import { OPERATORS, NO_VALUE_OPS, RULE_ACTIONS } from '../utils/rules.js'
+import { DYNAMIC_DATE_OPTIONS, isDynamicTime } from '../utils/dateExpr.js'
 
 const props = defineProps({
   modelValue: { type: Object, default: () => ({}) },
@@ -136,8 +156,14 @@ const state = reactive({
 })
 
 let syncing = false
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+function snapshot() {
+  return JSON.parse(JSON.stringify(state))
+}
 
 function syncIn(v) {
+  if (same(v || {}, snapshot())) return
   syncing = true
   const src = v || {}
   state.logic = src.logic || 'and'
@@ -154,7 +180,9 @@ function syncIn(v) {
   state.requiredWhen = src.requiredWhen || ''
   state.disabledWhen = src.disabledWhen || ''
   state.computed = src.computed || ''
-  syncing = false
+  nextTick(() => {
+    syncing = false
+  })
 }
 
 syncIn(props.modelValue)
@@ -164,7 +192,9 @@ watch(
   state,
   () => {
     if (syncing) return
-    emit('update:modelValue', JSON.parse(JSON.stringify(state)))
+    const next = JSON.parse(JSON.stringify(state))
+    if (same(next, props.modelValue || {})) return
+    emit('update:modelValue', next)
   },
   { deep: true }
 )
@@ -178,6 +208,11 @@ const fieldOf = (name) => props.fields.find((f) => f.name === name)
 const isOptionField = (c) => ['select', 'multiselect'].includes(fieldOf(c.field)?.type)
 const isBoolField = (c) => fieldOf(c.field)?.type === 'boolean'
 const isDateField = (c) => ['date', 'datetime'].includes(fieldOf(c.field)?.type)
+const dateTypeOf = (c) => (fieldOf(c.field)?.type === 'datetime' ? 'datetime' : 'date')
+
+function setTimeMode(c, mode) {
+  c.value = mode === 'dynamic' ? '{{today}}' : ''
+}
 const isNumField = (c) => ['number', 'money', 'percent', 'integer', 'rating'].includes(fieldOf(c.field)?.type)
 const optsOf = (c) => fieldOf(c.field)?.options || []
 

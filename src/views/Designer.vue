@@ -210,9 +210,23 @@
           <div v-if="selected.type === 'table'" class="panel-section">
             <div class="row" style="justify-content: space-between; margin-bottom: 10px">
               <div class="panel-label" style="margin: 0">操作按钮（{{ (selected.config.actions || []).length }}）</div>
-              <el-button size="small" type="primary" plain @click="openAction(null)">
-                <el-icon><Plus /></el-icon>添加
-              </el-button>
+              <div class="row" style="gap: 6px">
+                <el-dropdown trigger="click" @command="applyActionGroup">
+                  <el-button size="small" plain>
+                    <el-icon style="margin-right: 3px"><Files /></el-icon>标准按钮组
+                  </el-button>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="crud">增删改查 + 导出刷新</el-dropdown-item>
+                      <el-dropdown-item command="readonly">只读：搜索 + 导出 + 刷新</el-dropdown-item>
+                      <el-dropdown-item command="clear" divided>清空按钮</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <el-button size="small" type="primary" plain @click="openAction(null)">
+                  <el-icon><Plus /></el-icon>添加
+                </el-button>
+              </div>
             </div>
             <div v-for="(a, i) in selected.config.actions || []" :key="a.key" class="action-row">
               <el-icon v-if="a.icon"><component :is="a.icon" /></el-icon>
@@ -460,6 +474,29 @@ async function savePage() {
   ElMessage.success('页面信息已保存')
 }
 
+/* ------------------------------- 标准按钮组 ------------------------------- */
+const ACTION_PRESETS = {
+  crud: [
+    { key: 'create', title: '新建', type: 'create', scope: 'toolbar', icon: 'Plus', style: 'primary' },
+    { key: 'bulkDelete', title: '批量删除', type: 'bulkDelete', scope: 'toolbar', icon: 'Delete', confirm: '确定删除选中的记录？' },
+    { key: 'export', title: '导出', type: 'export', scope: 'toolbar', icon: 'Download' },
+    { key: 'refresh', title: '刷新', type: 'refresh', scope: 'toolbar', icon: 'Refresh' },
+    { key: 'edit', title: '编辑', type: 'edit', scope: 'row', style: 'primary' },
+    { key: 'delete', title: '删除', type: 'delete', scope: 'row', style: 'danger', confirm: '确定删除该记录？' }
+  ],
+  readonly: [
+    { key: 'export', title: '导出', type: 'export', scope: 'toolbar', icon: 'Download' },
+    { key: 'refresh', title: '刷新', type: 'refresh', scope: 'toolbar', icon: 'Refresh' }
+  ],
+  clear: []
+}
+
+function applyActionGroup(cmd) {
+  if (!selected.value) return
+  selected.value.config.actions = JSON.parse(JSON.stringify(ACTION_PRESETS[cmd] || []))
+  ElMessage.success(cmd === 'clear' ? '已清空按钮' : '已套用标准按钮组')
+}
+
 /* -------------------------------- 操作配置 -------------------------------- */
 function openAction(action, index = -1) {
   editingAction.value = action
@@ -491,17 +528,17 @@ watch(() => route.params.id, load)
 .dz { display: flex; flex-direction: column; height: calc(100vh - 60px); overflow: hidden; }
 .dz-head {
   height: 58px; flex: 0 0 58px; display: flex; align-items: center; justify-content: space-between;
-  padding: 0 18px; background: #fff; border-bottom: 1px solid var(--line); gap: 12px;
+  padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--line); gap: 12px;
 }
 .dz-body { flex: 1; display: grid; grid-template-columns: 246px minmax(0, 1fr) 340px; overflow: hidden; }
 .dz-col { overflow-y: auto; }
-.dz-left { background: #fff; border-right: 1px solid var(--line); padding: 14px; }
-.canvas { background: #eef1f7; padding: 16px 18px 40px; }
-.dz-right { background: #fff; border-left: 1px solid var(--line); }
+.dz-left { background: var(--panel); border-right: 1px solid var(--line); padding: 14px; }
+.canvas { background: var(--canvas); padding: 16px 18px 40px; }
+.dz-right { background: var(--panel); border-left: 1px solid var(--line); }
 
 .app-preview-bar {
   display: flex; align-items: center; justify-content: space-between;
-  background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
   padding: 8px 12px; margin-bottom: 14px; color: var(--text-2);
 }
 
@@ -513,11 +550,11 @@ watch(() => route.params.id, load)
 .block-row.active { background: var(--primary-soft); box-shadow: inset 2px 0 0 var(--primary); }
 .block-row-title { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.action-row { display: flex; align-items: center; gap: 6px; padding: 7px 0; border-bottom: 1px dashed #eef1f7; }
+.action-row { display: flex; align-items: center; gap: 6px; padding: 7px 0; border-bottom: 1px dashed var(--line); }
 .action-row:last-child { border-bottom: none; }
 
 .tip {
   margin-top: 18px; font-size: 11.5px; line-height: 1.7; color: var(--text-3);
-  background: #f8fafd; border: 1px dashed var(--line-strong); border-radius: 8px; padding: 10px;
+  background: var(--panel-2); border: 1px dashed var(--line-strong); border-radius: 8px; padding: 10px;
 }
 </style>

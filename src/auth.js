@@ -29,8 +29,27 @@ export function clearAuth() {
 
 export const roleLevel = (r) => ({ viewer: 0, manager: 1, admin: 2 }[r] ?? -1)
 export const isAdmin = () => auth.user?.role === 'admin'
-export const canWrite = () => roleLevel(auth.user?.role) >= 1
+export const canWrite = () => isAdmin() || !!auth.user?.perms?.canWrite
+export const canDesign = () => isAdmin() || !!auth.user?.perms?.canDesign
+export const canExport = () => isAdmin() || !!auth.user?.perms?.canExport
 export const isLogged = () => !!auth.token
+export const allowedMenus = () =>
+  isAdmin()
+    ? ['dashboard', 'modeling', 'designer', 'flows', 'users', 'settings']
+    : auth.user?.perms?.menus || ['dashboard']
+export const hasMenu = (key) => allowedMenus().includes(key)
+
+/** 用 /api/meta 返回的最新权限刷新本地缓存（角色被改后无需重新登录） */
+export function syncPerms(me) {
+  if (!me || !auth.user) return
+  auth.user = {
+    ...auth.user,
+    role: me.role || auth.user.role,
+    role_name: me.roleName || auth.user.role_name,
+    perms: me.perms || auth.user.perms
+  }
+  localStorage.setItem(KEY, JSON.stringify({ token: auth.token, user: auth.user }))
+}
 
 export const ROLES = {
   admin: { label: '管理员', desc: '全部权限：建模、设计、数据、用户、备份与更新' },

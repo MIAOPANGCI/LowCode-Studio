@@ -1,3 +1,5 @@
+import { comparableTime, isDynamicTime, dynamicTimeLabel } from './dateExpr.js'
+
 export const OPERATORS = [
   { value: 'eq', label: '等于' },
   { value: 'ne', label: '不等于' },
@@ -28,22 +30,59 @@ export const OP_LABEL = OPERATORS.reduce((m, o) => ({ ...m, [o.value]: o.label }
 
 const isEmpty = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)
 
+/* 日期与数字的通用比较：日期按字符串比较（同格式天然有序），数字按数值比较 */
+const DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/
+
+function normalizeCompare(a, b) {
+  let x = a === null || a === undefined ? '' : a
+  let y = b === null || b === undefined ? '' : b
+  if (typeof x === 'string' && typeof y === 'string' && DATE_PREFIX.test(x) && DATE_PREFIX.test(y)) {
+    // 一方是纯日期时，另一方截到同一天再比，避免 "2026-11-27 15:00" > "2026-11-27"
+    const len = DATE_ONLY.test(x) || DATE_ONLY.test(y) ? 10 : 19
+    x = x.slice(0, len)
+    y = y.slice(0, len)
+  }
+  return [x, y]
+}
+
+function compareValues(a, b, op) {
+  const [x, y] = normalizeCompare(a, b)
+  const isDate = typeof x === 'string' && DATE_PREFIX.test(x)
+  const nx = Number(x)
+  const ny = Number(y)
+  const useNum = !isDate && x !== '' && y !== '' && !Number.isNaN(nx) && !Number.isNaN(ny)
+  const A = useNum ? nx : x
+  const B = useNum ? ny : y
+  switch (op) {
+    case 'gt':
+      return A > B
+    case 'gte':
+      return A >= B
+    case 'lt':
+      return A < B
+    case 'lte':
+      return A <= B
+    default:
+      return false
+  }
+}
+
+
 export function matchCondition(cond, model = {}) {
-  const v = model[cond.field]
-  const t = cond.value
+  // 动态时间（{{today}} / {{today-7d}}）在比较前按当前时间解析
+  const v = comparableTime(model[cond.field])
+  const t = comparableTime(cond.value)
   switch (cond.op) {
     case 'eq':
       return String(v ?? '') === String(t ?? '')
     case 'ne':
       return String(v ?? '') !== String(t ?? '')
     case 'gt':
-      return Number(v) > Number(t)
     case 'gte':
-      return Number(v) >= Number(t)
     case 'lt':
-      return Number(v) < Number(t)
     case 'lte':
-      return Number(v) <= Number(t)
+      return compareValues(v, t, cond.op)
     case 'contains':
       if (Array.isArray(v)) return v.map(String).includes(String(t))
       return String(v ?? '').includes(String(t ?? ''))
@@ -140,6 +179,7 @@ export function ruleSummary(field, fields = []) {
       return o?.label ?? v
     }
     if (f.type === 'boolean') return v === true || v === 'true' ? '是' : '否'
+    if (isDynamicTime(v)) return dynamicTimeLabel(v)
     return String(v ?? '')
   }
   const parts = []
