@@ -86,7 +86,9 @@
                 <el-button text size="small"><el-icon><MoreFilled /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item command="edit">编辑权限</el-dropdown-item>
+                    <el-dropdown-item command="edit" :disabled="r.key === 'admin'">
+                    编辑权限{{ r.key === 'admin' ? '（固定为全部）' : '' }}
+                  </el-dropdown-item>
                     <el-dropdown-item command="copy">复制为新角色</el-dropdown-item>
                     <el-dropdown-item command="delete" :disabled="r.is_system" divided>删除</el-dropdown-item>
                   </el-dropdown-menu>
@@ -133,7 +135,15 @@
           <div class="tiny muted" style="margin-top: 6px">{{ roleDesc(userForm.role) }}</div>
         </el-form-item>
         <el-form-item v-if="editingUser" label="账号状态">
-          <el-switch v-model="userForm.status" active-text="启用" inactive-text="禁用" />
+          <el-switch
+            v-model="userForm.status"
+            active-text="启用"
+            inactive-text="禁用"
+            :disabled="editingUser.id === auth.user?.id"
+          />
+          <div v-if="editingUser.id === auth.user?.id" class="tiny muted" style="margin-top: 4px">
+            当前登录账号不能停用自己，需要其他管理员操作
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -443,7 +453,13 @@ async function saveRole() {
 }
 
 async function onRoleCommand(cmd, r) {
-  if (cmd === 'edit') openRole(r)
+  if (cmd === 'edit') {
+    if (r.key === 'admin') {
+      ElMessage.info('管理员权限固定为全部，不可修改')
+      return
+    }
+    openRole(r)
+  }
   else if (cmd === 'copy') openRole(r, true)
   else if (cmd === 'delete') {
     try {

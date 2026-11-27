@@ -26,6 +26,9 @@ const request = async (url, options = {}) => {
   return data
 }
 
+/** 把「哪个页面、哪个区块、哪个操作」带给后端做操作级鉴权 */
+const ctxHeader = (ctx) => (ctx ? { 'X-LC-Context': JSON.stringify(ctx) } : {})
+
 const qs = (params = {}) => {
   const q = new URLSearchParams()
   Object.entries(params).forEach(([k, v]) => {
@@ -74,11 +77,16 @@ export const api = {
   /* 数据 */
   listData: (name, params = {}) => request(`/api/data/${name}?${qs(params)}`),
   getRecord: (name, id) => request(`/api/data/${name}/${id}`),
-  createRecord: (name, body) => request(`/api/data/${name}`, { method: 'POST', body }),
-  updateRecord: (name, id, body) => request(`/api/data/${name}/${id}`, { method: 'PUT', body }),
-  deleteRecord: (name, id) => request(`/api/data/${name}/${id}`, { method: 'DELETE' }),
-  bulkDelete: (name, ids) => request(`/api/data/${name}/bulk-delete`, { method: 'POST', body: { ids } }),
-  runAction: (name, body) => request(`/api/data/${name}/action`, { method: 'POST', body }),
+  createRecord: (name, body, ctx) =>
+    request(`/api/data/${name}`, { method: 'POST', body, headers: ctxHeader(ctx) }),
+  updateRecord: (name, id, body, ctx) =>
+    request(`/api/data/${name}/${id}`, { method: 'PUT', body, headers: ctxHeader(ctx) }),
+  deleteRecord: (name, id, ctx) =>
+    request(`/api/data/${name}/${id}`, { method: 'DELETE', headers: ctxHeader(ctx) }),
+  bulkDelete: (name, ids, ctx) =>
+    request(`/api/data/${name}/bulk-delete`, { method: 'POST', body: { ids }, headers: ctxHeader(ctx) }),
+  runAction: (name, body, ctx) =>
+    request(`/api/data/${name}/action`, { method: 'POST', body, headers: ctxHeader(ctx) }),
   options: (name, labelField) => request(`/api/data/${name}/options${labelField ? `?labelField=${labelField}` : ''}`),
   exportUrl: (name, params = {}) => {
     const q = qs(params)

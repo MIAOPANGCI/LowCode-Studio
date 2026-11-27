@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { db, all, get, run, DATA_DIR, parseJSON } from './db.js'
+import { db, all, get, run, DATA_DIR, parseJSON, getFields } from './db.js'
 
 /* -------------------------------------------------------------------------- */
 /*  Token 密钥                                                                 */
@@ -143,8 +143,10 @@ export function saveRole(payload, key = null) {
   if (key) {
     const role = getRole(key)
     if (!role) throw new Error('角色不存在')
-    if (role.key === 'admin' && payload.perms && payload.perms.canWrite === false) {
-      throw new Error('管理员角色不允许降级')
+    if (role.key === 'admin') {
+      const e = new Error('管理员的权限固定为全部，不可修改')
+      e.status = 400
+      throw e
     }
     run('UPDATE sys_role SET name=?, description=?, perms=? WHERE key=?', [
       payload.name ?? role.name,
@@ -201,6 +203,138 @@ export function pagePerm(user, pageId) {
 
 export function canSeePage(user, pageId) {
   return pagePerm(user, pageId) !== null
+}
+
+/**
+ * 该角色可见的数据表集合。
+ * 返回 '*' 表示不受限；否则为 Set<collectionName>。
+ * 由「可见页面里的区块」+「这些表被关联引用到的目标表」推导，避免关联下拉拿不到选项。
+ */
+export function visibleCollections(user) {
+  const perms = permsOf(user)
+  if (isAdmin(user) || perms.pages === '*') return '*'
+  const pages = perms.pages && typeof perms.pages === 'object' ? perms.pages : {}
+  const pageIds = Object.keys(pages)
+    .filter((pid) => {
+      const cfg = pages[pid]
+      const blocks = cfg?.blocks || []
+      return blocks.includes('*') || blocks.length > 0
+    })
+    .map(Number)
+  const out = new Set()
+  if (!pageIds.length) return out
+
+  const blocks = all(
+    `SELECT id, page_id, collection_name FROM sys_block WHERE page_id IN (${pageIds.map(() => '?').join(',')})`,
+    pageIds
+  )
+  for (const b of blocks) {
+    const cfg = pages[String(b.page_id)]
+    const allowBlocks = cfg?.blocks || []
+    if (!allowBlocks.includes('*') && !allowBlocks.map(String).includes(String(b.id))) continue
+    if (b.collection_name) out.add(b.collection_name)
+  }
+  return out
+}
+
+/** 只读下拉选项：可见表本身，以及可见表关联到的目标表（仅 id + label） */
+export function canReadOptions(user, collectionName) {
+  const visible = visibleCollections(user)
+  if (visible === '*') return true
+  if (visible.has(collectionName)) return true
+  for (const name of visible) {
+    for (const f of getFields(name)) {
+      if (f.type === 'relation' && f.relation_target === collectionName) return true
+    }
+  }
+  return false
+}
+
+export function assertOptionsReadable(user, collectionName) {
+  if (!canReadOptions(user, collectionName)) {
+    const e = new Error(`当前角色无权访问数据表「${collectionName}」`)
+    e.status = 403
+    throw e
+  }
+}
+
+export function assertCollectionVisible(user, collectionName) {
+  const visible = visibleCollections(user)
+  if (visible === '*') return
+  if (!visible.has(collectionName)) {
+    const e = new Error(`当前角色无权访问数据表「${collectionName}」`)
+    e.status = 403
+    throw e
+  }
+}
+
+/**
+ * 校验「页面 → 区块 → 操作」三级授权。
+ * ctx: { pageId, blockId, action }
+ * 完全授权角色（pages === '*' 且可写）允许不传上下文，方便接口集成与设计器内部调用。
+ */
+export function assertActionAllowed(user, collectionName, ctx, actionType) {
+  const perms = permsOf(user)
+  const writeNeeded = !['refresh', 'export'].includes(actionType)
+
+  if (!ctx || !ctx.pageId || !ctx.blockId) {
+    if (perms.pages !== '*') {
+      const e = new Error('缺少页面/区块上下文，无法校验操作权限')
+      e.status = 403
+      throw e
+    }
+    if (writeNeeded && !canWrite(user)) {
+      const e = new Error('当前角色为只读，无权修改数据')
+      e.status = 403
+      throw e
+    }
+    return
+  }
+
+  const pageId = Number(ctx.pageId)
+  const blockId = Number(ctx.blockId)
+  const page = get('SELECT * FROM sys_page WHERE id = ?', [pageId])
+  if (!page) {
+    const e = new Error('页面不存在')
+    e.status = 404
+    throw e
+  }
+  const perm = pagePerm(user, pageId)
+  if (perm === null) {
+    const e = new Error('当前角色无权访问该页面')
+    e.status = 403
+    throw e
+  }
+  const block = get('SELECT * FROM sys_block WHERE id = ? AND page_id = ?', [blockId, pageId])
+  if (!block) {
+    const e = new Error('区块不存在或不属于该页面')
+    e.status = 403
+    throw e
+  }
+  if (block.collection_name !== collectionName) {
+    const e = new Error('操作的数据表与区块不匹配')
+    e.status = 403
+    throw e
+  }
+  if (perm !== '*') {
+    const blocks = perm.blocks || []
+    if (!blocks.includes('*') && !blocks.map(String).includes(String(blockId))) {
+      const e = new Error('该区块未授权给当前角色')
+      e.status = 403
+      throw e
+    }
+    const actions = perm.actions || []
+    if (!actions.includes('*') && !actions.includes(actionType)) {
+      const e = new Error(`该操作（${actionType}）未授权给当前角色`)
+      e.status = 403
+      throw e
+    }
+  }
+  if (writeNeeded && !canWrite(user)) {
+    const e = new Error('当前角色为只读，无权修改数据')
+    e.status = 403
+    throw e
+  }
 }
 
 /** 过滤区块与区块内的操作按钮 */
@@ -311,6 +445,17 @@ export function listUsers() {
       last_login: u.last_login
     }
   })
+}
+
+/** 兜底：如果没有任何启用的管理员（例如被误停用），自动恢复第一个管理员 */
+export function ensureAdminAlive() {
+  const active = get("SELECT COUNT(*) AS n FROM sys_user WHERE role = 'admin' AND status = 1")?.n || 0
+  if (active > 0) return false
+  const admin = get("SELECT * FROM sys_user WHERE role = 'admin' ORDER BY id LIMIT 1")
+  if (!admin) return false
+  run('UPDATE sys_user SET status = 1 WHERE id = ?', [admin.id])
+  console.warn(`[auth] 没有启用的管理员，已自动启用「${admin.username}」`)
+  return true
 }
 
 export function ensureDefaultUsers() {

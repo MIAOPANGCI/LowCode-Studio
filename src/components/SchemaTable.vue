@@ -183,6 +183,8 @@ const props = defineProps({
   name: { type: String, required: true },
   config: { type: Object, default: () => ({}) },
   blockTitle: { type: String, default: '' },
+  pageId: { type: [Number, String], default: null },
+  blockId: { type: [Number, String], default: null },
   height: { type: [Number, String], default: null },
   readOnly: { type: Boolean, default: false },
   shareToken: { type: String, default: '' }
@@ -212,6 +214,9 @@ const saving = ref(false)
 const editingId = ref(null)
 
 const readOnly = computed(() => props.readOnly || !canWrite())
+
+/** 操作级鉴权上下文：页面 + 区块 + 操作类型 */
+const ctx = (action) => ({ pageId: props.pageId, blockId: props.blockId, action })
 
 const columns = computed(() => {
   const colOrder = props.config?.columns
@@ -391,10 +396,10 @@ async function save() {
   saving.value = true
   try {
     if (dlgMode.value === 'create') {
-      await api.createRecord(props.name, formModel.value)
+      await api.createRecord(props.name, formModel.value, ctx('create'))
       ElMessage.success('创建成功')
     } else {
-      await api.updateRecord(props.name, editingId.value, formModel.value)
+      await api.updateRecord(props.name, editingId.value, formModel.value, ctx('edit'))
       ElMessage.success('保存成功')
     }
     dlgVisible.value = false
@@ -428,7 +433,7 @@ async function handleAction(a, row) {
     if (a.type === 'export') return openExport()
     if (a.type === 'delete') {
       await ElMessageBox.confirm(a.confirm || '确定删除该记录？', '删除确认', { type: 'warning' })
-      await api.deleteRecord(props.name, row.id)
+      await api.deleteRecord(props.name, row.id, ctx('delete'))
       ElMessage.success('已删除')
       return load()
     }
@@ -439,13 +444,13 @@ async function handleAction(a, row) {
         '批量删除',
         { type: 'warning' }
       )
-      await api.bulkDelete(props.name, selection.value.map((r) => r.id))
+      await api.bulkDelete(props.name, selection.value.map((r) => r.id), ctx('bulkDelete'))
       ElMessage.success('已删除')
       return load()
     }
     if (a.confirm) await ElMessageBox.confirm(a.confirm, a.title || '请确认', { type: 'warning' })
     const ids = row ? [row.id] : selection.value.map((r) => r.id)
-    const res = await api.runAction(props.name, { action: a, ids, recordId: row?.id, payload: {} })
+    const res = await api.runAction(props.name, { action: a, ids, recordId: row?.id, payload: {} }, ctx(a.type))
     if (res?.message) ElMessage.success(res.message)
     if (res?.data !== null && res?.data !== undefined && a?.config?.showResult) {
       ElMessageBox.alert(

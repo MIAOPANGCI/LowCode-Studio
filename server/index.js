@@ -51,6 +51,7 @@ import {
   listUsers,
   hashPassword,
   ensureDefaultUsers,
+  ensureAdminAlive,
   ensureDefaultRoles,
   listRoles,
   getRole,
@@ -64,6 +65,10 @@ import {
   canSeePage,
   pagePerm,
   filterBlocksForUser,
+  visibleCollections,
+  assertCollectionVisible,
+  assertOptionsReadable,
+  assertActionAllowed,
   MENU_LABEL
 } from './auth.js'
 import { exportAll, importAll } from './backup.js'
@@ -104,6 +109,18 @@ const fail = (res, e) => {
   console.error('[api]', e.message)
   if (!res.headersSent) res.status(e.status || 400).json({ error: e.message || '请求失败' })
 }
+/** 前端把当前页面/区块/操作通过请求头带上来，用于操作级鉴权 */
+function readActionCtx(req) {
+  const raw = req.headers['x-lc-context'] || req.query.__ctx
+  if (!raw) return null
+  try {
+    const ctx = typeof raw === 'string' ? JSON.parse(raw) : raw
+    return { pageId: Number(ctx.pageId) || 0, blockId: Number(ctx.blockId) || 0, action: ctx.action || '' }
+  } catch {
+    return null
+  }
+}
+
 const assert = (cond, msg, status = 400) => {
   if (!cond) {
     const e = new Error(msg)
@@ -602,6 +619,7 @@ app.put('/api/pages/:id/blocks-order', requireDesign, wrap((req) => {
 app.get('/api/data/:name/options', wrap(async (req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
+  assertOptionsReadable(req.user, req.params.name)
   const labelField =
     req.query.labelField && getField(col.name, req.query.labelField)
       ? req.query.labelField
@@ -619,6 +637,7 @@ app.get('/api/data/:name/export', wrap(async (req, res) => {
   assert(canExport(req.user), '当前角色无权导出数据', 403)
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
+  assertCollectionVisible(req.user, req.params.name)
   let template = null
   if (req.query.templateId) {
     const t = get('SELECT * FROM sys_export_template WHERE id = ?', [req.query.templateId])
@@ -636,27 +655,26 @@ app.post('/api/data/:name/action', wrap(async (req) => {
   assert(col, '数据表不存在', 404)
   const { action, ids, recordId, payload } = req.body || {}
   assert(action, '缺少操作配置')
-  if (!canWrite(req.user) && !['refresh'].includes(action.type)) {
-    const e = new Error('当前角色为只读，无权执行该操作')
-    e.status = 403
-    throw e
-  }
+  assertActionAllowed(req.user, col.name, readActionCtx(req), action.type || 'noop')
   return runAction(col.name, action, { ids, recordId, payload })
 }))
 
 app.post('/api/data/:name/bulk-delete', requireWrite, wrap(async (req) => {
   assert(getCollection(req.params.name), '数据表不存在', 404)
+  assertActionAllowed(req.user, req.params.name, readActionCtx(req), 'bulkDelete')
   const n = await deleteRecords(req.params.name, req.body?.ids || [])
   return { ok: true, affected: n }
 }))
 
 app.get('/api/data/:name', wrap(async (req) => {
   assert(getCollection(req.params.name), '数据表不存在', 404)
+  assertCollectionVisible(req.user, req.params.name)
   return listRecords(req.params.name, req.query)
 }))
 
 app.get('/api/data/:name/:id', wrap(async (req) => {
   assert(getCollection(req.params.name), '数据表不存在', 404)
+  assertCollectionVisible(req.user, req.params.name)
   const rec = await getRecord(req.params.name, Number(req.params.id))
   assert(rec, '记录不存在', 404)
   return rec
@@ -665,6 +683,7 @@ app.get('/api/data/:name/:id', wrap(async (req) => {
 app.post('/api/data/:name', requireWrite, wrap(async (req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
+  assertActionAllowed(req.user, col.name, readActionCtx(req), 'create')
   const { errors, data } = await validateRecord(col.fields, req.body || {}, { collectionName: col.name })
   if (errors.length) {
     const e = new Error(errors.join('；'))
@@ -677,6 +696,7 @@ app.post('/api/data/:name', requireWrite, wrap(async (req) => {
 app.put('/api/data/:name/:id', requireWrite, wrap(async (req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
+  assertActionAllowed(req.user, col.name, readActionCtx(req), 'edit')
   assert(await getRecord(col.name, Number(req.params.id)), '记录不存在', 404)
   const { errors, data } = await validateRecord(col.fields, req.body || {}, {
     partial: true,
@@ -693,6 +713,7 @@ app.put('/api/data/:name/:id', requireWrite, wrap(async (req) => {
 
 app.delete('/api/data/:name/:id', requireWrite, wrap(async (req) => {
   assert(getCollection(req.params.name), '数据表不存在', 404)
+  assertActionAllowed(req.user, req.params.name, readActionCtx(req), 'delete')
   await deleteRecords(req.params.name, [Number(req.params.id)])
   return { ok: true }
 }))
@@ -838,9 +859,18 @@ app.put('/api/users/:id', requireAdmin, wrap((req) => {
     e.status = 400
     throw e
   }
-  if (role && u.role === 'admin' && role !== 'admin') {
-    const admins = get("SELECT COUNT(*) AS n FROM sys_user WHERE role = 'admin' AND status = 1")?.n
-    assert(admins > 1, '至少保留一个管理员账号')
+  // 不能把自己锁在门外
+  if (u.id === req.user.id && status !== undefined && !status) {
+    const e = new Error('不能停用当前登录账号，请用其他管理员账号操作')
+    e.status = 400
+    throw e
+  }
+  if (u.role === 'admin' && (status === false || (role && role !== 'admin'))) {
+    const others = get(
+      "SELECT COUNT(*) AS n FROM sys_user WHERE role = 'admin' AND status = 1 AND id <> ?",
+      [u.id]
+    )?.n
+    assert(others > 0, '至少保留一个启用的管理员账号，否则将无法管理系统')
   }
   run('UPDATE sys_user SET name=?, role=?, status=? WHERE id=?', [
     name ?? u.name,
@@ -1004,6 +1034,7 @@ app.use((err, req, res, next) => fail(res, err))
 
 ensureDefaultRoles()
 ensureDefaultUsers()
+ensureAdminAlive()
 try {
   await ensureSeed()
 } catch (e) {

@@ -1,5 +1,6 @@
 import { all, get, run, parseJSON, getFields } from './db.js'
 import { onRecordEvent, updateRecord } from './data.js'
+import { resolveDateExpr } from '../shared/dateExpr.js'
 
 /* -------------------------------------------------------------------------- */
 /*  CRUD                                                                       */
@@ -108,60 +109,13 @@ function compareValues(a, b, op) {
 }
 
 
-/* -------------------------- 动态时间（与前端一致） -------------------------- */
-const pad = (n) => String(n).padStart(2, '0')
-const fmtDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-const fmtDateTime = (d) => `${fmtDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-
-export function resolveDateExpr(expr, now = new Date()) {
-  if (typeof expr !== 'string') return expr
-  return expr.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (raw, key) => {
-    const d = new Date(now.getTime())
-    switch (key) {
-      case 'today':
-        return fmtDate(d)
-      case 'now':
-        return fmtDateTime(d)
-      case 'yesterday':
-        d.setDate(d.getDate() - 1)
-        return fmtDate(d)
-      case 'tomorrow':
-        d.setDate(d.getDate() + 1)
-        return fmtDate(d)
-      case 'week_start': {
-        const day = d.getDay() || 7
-        d.setDate(d.getDate() - day + 1)
-        return fmtDate(d)
-      }
-      case 'month_start':
-        d.setDate(1)
-        return fmtDate(d)
-      case 'month_end':
-        d.setMonth(d.getMonth() + 1, 0)
-        return fmtDate(d)
-      case 'year_start':
-        d.setMonth(0, 1)
-        return fmtDate(d)
-      default: {
-        const m = /^today([+-])(\d+)d$/.exec(key)
-        if (m) {
-          const n = Number(m[2]) * (m[1] === '-' ? -1 : 1)
-          d.setDate(d.getDate() + n)
-          return fmtDate(d)
-        }
-        return raw
-      }
-    }
-  })
-}
-
 export function matchConditions(condition, record = {}) {
   if (!condition) return true
   const list = Array.isArray(condition) ? condition : condition.conditions || []
   if (!list.length) return true
   const logic = (condition.logic || 'and').toLowerCase()
   const results = list.map((c) => {
-    // 日期类条件支持 {{today}} / {{today-7d}} 这样的动态时间
+    // 日期类条件支持 {{today}} / {{today-7d}} / {{quarter_start}} / {{next_workday}} 等动态时间
     const v = resolveDateExpr(record[c.field])
     const target = resolveDateExpr(c.value)
     switch (c.op) {

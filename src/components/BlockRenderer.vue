@@ -1,7 +1,13 @@
 <template>
   <!-- 表格区块 -->
   <div v-if="block.type === 'table'" class="card" style="overflow: hidden">
-    <SchemaTable :name="block.collection_name" :config="cfg" :block-title="block.title" />
+    <SchemaTable
+      :name="block.collection_name"
+      :config="cfg"
+      :block-title="block.title"
+      :page-id="block.page_id"
+      :block-id="block.id"
+    />
   </div>
 
   <!-- 表单区块 -->
@@ -82,7 +88,11 @@ async function submit() {
   }
   saving.value = true
   try {
-    await api.createRecord(props.block.collection_name, model.value)
+    await api.createRecord(props.block.collection_name, model.value, {
+      pageId: props.block.page_id,
+      blockId: props.block.id,
+      action: 'create'
+    })
     ElMessage.success('提交成功')
     reset()
   } catch (e) {
