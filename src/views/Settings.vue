@@ -44,7 +44,97 @@
                 <div class="tiny muted">不上传则使用内置字母标识</div>
               </div>
             </el-form-item>
-            <el-button type="primary" :loading="savingTheme" @click="saveTheme">保存外观设置</el-button>
+            <el-divider content-position="left"><span class="tiny">登录页左侧</span></el-divider>
+            <div class="form-grid" style="max-width: 720px">
+              <el-form-item label="主标题（回车换行）">
+                <el-input v-model="themeForm.loginHeroTitle" type="textarea" :rows="2" placeholder="配置出业务系统&#10;不用等排期" />
+              </el-form-item>
+              <el-form-item label="一句话描述">
+                <el-input v-model="themeForm.loginHeroDesc" placeholder="数据建模 · 页面编排 · 联动规则" />
+              </el-form-item>
+            </div>
+            <el-form-item label="要点列表（登录页左侧打勾的句子，最多 6 条）">
+              <div style="width: 100%; max-width: 720px">
+                <div v-for="(p, i) in themeForm.loginPoints" :key="i" class="row" style="gap: 8px; margin-bottom: 8px">
+                  <el-input v-model="themeForm.loginPoints[i]" placeholder="例如：15 种字段类型，含图片与附件" />
+                  <el-button text type="danger" @click="themeForm.loginPoints.splice(i, 1)">
+                    <el-icon><Delete /></el-icon>
+                  </el-button>
+                </div>
+                <el-button size="small" :disabled="themeForm.loginPoints.length >= 6" @click="themeForm.loginPoints.push('')">
+                  <el-icon><Plus /></el-icon> 添加要点
+                </el-button>
+              </div>
+            </el-form-item>
+            <el-form-item label="左侧背景图（可选）">
+              <div class="row" style="gap: 14px">
+                <FileUploader v-model="themeForm.loginBg" type="image" />
+                <div>
+                  <div class="tiny muted">不上传则使用内置深色渐变；建议用深色或对比明显的图</div>
+                  <el-button v-if="themeForm.loginBg" size="small" text type="danger" @click="themeForm.loginBg = ''">
+                    清除背景图
+                  </el-button>
+                </div>
+              </div>
+            </el-form-item>
+
+            <el-divider content-position="left"><span class="tiny">登录页演示账号</span></el-divider>
+            <div class="panel-row" style="justify-content: flex-start; gap: 10px">
+              <el-switch v-model="themeForm.showDemoAccounts" />
+              <span class="tiny muted">关闭后登录页不再显示任何演示账号</span>
+            </div>
+            <el-alert
+              type="warning"
+              :closable="false"
+              show-icon
+              title="演示账号会把用户名和密码明文显示在登录页，仅建议在演示 / 试用环境开启。"
+              style="margin: 10px 0 12px; max-width: 720px"
+            />
+            <el-table v-if="themeForm.showDemoAccounts" :data="themeForm.demoAccounts" size="small" style="max-width: 720px">
+              <el-table-column label="显示标签" width="150">
+                <template #default="{ row }">
+                  <el-input v-model="row.label" size="small" placeholder="管理员" />
+                </template>
+              </el-table-column>
+              <el-table-column label="用户名" width="170">
+                <template #default="{ row }">
+                  <el-input v-model="row.username" size="small" class="mono" placeholder="admin" />
+                </template>
+              </el-table-column>
+              <el-table-column label="密码" width="170">
+                <template #default="{ row }">
+                  <el-input v-model="row.password" size="small" class="mono" placeholder="留空则不显示密码" />
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="70" align="right">
+                <template #default="{ $index }">
+                  <el-button link type="danger" size="small" @click="themeForm.demoAccounts.splice($index, 1)">
+                    删除
+                  </el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <div v-if="themeForm.showDemoAccounts" class="row" style="gap: 8px; margin-top: 10px">
+              <el-button size="small" @click="themeForm.demoAccounts.push({ label: '', username: '', password: '' })">
+                <el-icon><Plus /></el-icon> 添加一行
+              </el-button>
+              <el-select
+                v-model="importUser"
+                filterable
+                clearable
+                size="small"
+                placeholder="从账号列表快速添加"
+                style="width: 220px"
+                @change="addFromUser"
+              >
+                <el-option v-for="u in users" :key="u.id" :label="`${u.name}（${u.username}）`" :value="u.username" />
+              </el-select>
+            </div>
+
+            <div class="row" style="gap: 10px; margin-top: 16px">
+              <el-button type="primary" :loading="savingTheme" @click="saveTheme">保存外观设置</el-button>
+              <el-button @click="previewLogin">预览登录页</el-button>
+            </div>
           </div>
         </div>
       </el-tab-pane>
@@ -385,11 +475,37 @@ const settings = inject('settings', ref({}))
 const reloadSettings = inject('reloadSettings', () => {})
 
 /* 外观 */
-const themeForm = reactive({ theme: 'auto', accent: '#3b6cf6', title: '', logo: '', loginSubtitle: '' })
+const themeForm = reactive({
+  theme: 'auto',
+  accent: '#3b6cf6',
+  title: '',
+  logo: '',
+  loginSubtitle: '',
+  loginHeroTitle: '',
+  loginHeroDesc: '',
+  loginPoints: [],
+  loginBg: '',
+  showDemoAccounts: true,
+  demoAccounts: []
+})
+const users = ref([])
+const importUser = ref('')
 const savingTheme = ref(false)
 
 function previewTheme() {
   applyTheme({ ...themeForm })
+}
+
+function previewLogin() {
+  window.open('/login', '_blank')
+}
+
+function addFromUser(username) {
+  if (!username) return
+  const u = users.value.find((x) => x.username === username)
+  if (!u) return
+  themeForm.demoAccounts.push({ label: u.role_name || u.name, username: u.username, password: '' })
+  importUser.value = ''
 }
 
 async function saveTheme() {
@@ -691,18 +807,24 @@ async function applyUpdate() {
 }
 
 onMounted(async () => {
-  const [meta, s, tpl, ds, sh, sys, log] = await Promise.all([
+  const [meta, s, tpl, ds, sh, sys, log, us] = await Promise.all([
     api.meta(),
     api.settings(),
     api.templates(),
     api.datasources(),
     api.shares(),
     api.systemInfo(),
-    api.changelog()
+    api.changelog(),
+    api.users()
   ])
+  users.value = us
   collections.value = meta.collections
   allPages.value = meta.pages
-  Object.assign(themeForm, s)
+  Object.assign(themeForm, {
+    ...s,
+    loginPoints: Array.isArray(s.loginPoints) ? [...s.loginPoints] : [],
+    demoAccounts: Array.isArray(s.demoAccounts) ? s.demoAccounts.map((a) => ({ ...a })) : []
+  })
   templates.value = tpl
   datasources.value = ds
   shares.value = sh

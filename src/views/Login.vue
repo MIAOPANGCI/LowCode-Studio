@@ -1,19 +1,22 @@
 <template>
   <div class="login-page">
-    <div class="login-left">
+    <div class="login-left" :style="bgStyle">
       <div class="login-brand">
-        <div class="brand-mark" style="width: 34px; height: 34px; font-size: 16px">L</div>
+        <img v-if="settings.logo" :src="settings.logo" class="brand-logo" alt="logo" />
+        <div v-else class="brand-mark" style="width: 34px; height: 34px; font-size: 16px">L</div>
         <span style="font-size: 17px; font-weight: 700; color: #fff">{{ settings.title || 'LowCode Studio' }}</span>
       </div>
+
       <div class="login-hero">
-        <h1>配置出业务系统<br />不用等排期</h1>
-        <p>数据建模 · 页面编排 · 联动规则 · 自动化流程 · 三级权限 · 多数据源</p>
-        <div class="login-points">
-          <div v-for="p in points" :key="p" class="login-point">
+        <h1 class="hero-title">{{ heroTitle }}</h1>
+        <p v-if="settings.loginHeroDesc">{{ settings.loginHeroDesc }}</p>
+        <div v-if="heroPoints.length" class="login-points">
+          <div v-for="(p, i) in heroPoints" :key="i" class="login-point">
             <el-icon><Check /></el-icon>{{ p }}
           </div>
         </div>
       </div>
+
       <div class="login-foot">v{{ version }} · 元数据驱动</div>
     </div>
 
@@ -37,12 +40,12 @@
           </el-button>
         </el-form>
 
-        <div class="demo-accounts">
+        <div v-if="demoAccounts.length" class="demo-accounts">
           <div class="tiny muted" style="margin-bottom: 8px">演示账号（点击填充）</div>
           <div class="row" style="gap: 8px; flex-wrap: wrap">
-            <div v-for="a in accounts" :key="a.username" class="demo-chip" @click="fill(a)">
-              <b>{{ a.label }}</b>
-              <span class="mono">{{ a.username }} / {{ a.password }}</span>
+            <div v-for="(a, i) in demoAccounts" :key="i" class="demo-chip" @click="fill(a)">
+              <b>{{ a.label || a.username }}</b>
+              <span class="mono">{{ a.username }}<template v-if="a.password"> / {{ a.password }}</template></span>
             </div>
           </div>
         </div>
@@ -52,7 +55,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import api from '../api.js'
@@ -63,15 +66,27 @@ const router = useRouter()
 const loading = ref(false)
 const form = reactive({ username: '', password: '' })
 const settings = ref({})
-const version = ref('0.2.0')
+const version = ref('')
 
-const points = ['15 种字段类型，含图片与附件', '可视化联动规则，不用写表达式', '分享链接可设有效期，只读查询']
+const heroTitle = computed(() => settings.value.loginHeroTitle || '配置出业务系统\n不用等排期')
+const heroPoints = computed(() =>
+  Array.isArray(settings.value.loginPoints) ? settings.value.loginPoints.filter((p) => p && p.trim()) : []
+)
+const demoAccounts = computed(() => {
+  if (!settings.value.showDemoAccounts) return []
+  const list = Array.isArray(settings.value.demoAccounts) ? settings.value.demoAccounts : []
+  return list.filter((a) => a && a.username)
+})
 
-const accounts = [
-  { label: '管理员', username: 'admin', password: 'admin123' },
-  { label: '编辑者', username: 'manager', password: 'manager123' },
-  { label: '查看者', username: 'viewer', password: 'viewer123' }
-]
+const bgStyle = computed(() => {
+  const bg = settings.value.loginBg
+  if (!bg) return {}
+  return {
+    backgroundImage: `linear-gradient(rgba(10, 15, 26, 0.72), rgba(10, 15, 26, 0.88)), url(${bg})`,
+    backgroundSize: 'cover',
+    backgroundPosition: 'center'
+  }
+})
 
 function fill(a) {
   form.username = a.username
@@ -97,6 +112,10 @@ onMounted(async () => {
   try {
     settings.value = await api.publicSettings()
   } catch {}
+  try {
+    const h = await api.health()
+    version.value = h.version
+  } catch {}
 })
 </script>
 
@@ -104,15 +123,21 @@ onMounted(async () => {
 .login-page { display: grid; grid-template-columns: 1.05fr 1fr; height: 100vh; }
 .login-left {
   background: radial-gradient(120% 120% at 0% 0%, #2a3a63 0%, #151b28 55%, #0f141e 100%);
-  padding: 34px 44px; display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden;
+  padding: 34px 44px; display: flex; flex-direction: column; justify-content: space-between;
+  position: relative; overflow: hidden;
 }
 .login-left::after {
   content: ''; position: absolute; width: 520px; height: 520px; right: -180px; bottom: -200px;
   background: radial-gradient(circle, rgba(59, 108, 246, 0.35), transparent 65%); border-radius: 50%;
+  pointer-events: none;
 }
 .login-brand { display: flex; align-items: center; gap: 10px; position: relative; z-index: 1; }
+.brand-logo { height: 32px; max-width: 160px; object-fit: contain; border-radius: 6px; background: rgba(255, 255, 255, 0.06); }
 .login-hero { position: relative; z-index: 1; }
-.login-hero h1 { font-size: 40px; line-height: 1.25; color: #fff; margin: 0 0 16px; letter-spacing: -0.5px; }
+.hero-title {
+  font-size: 40px; line-height: 1.25; color: #fff; margin: 0 0 16px;
+  letter-spacing: -0.5px; white-space: pre-line;
+}
 .login-hero p { color: #98a4ba; font-size: 14px; margin: 0 0 26px; }
 .login-points { display: flex; flex-direction: column; gap: 12px; }
 .login-point { display: flex; align-items: center; gap: 8px; color: #ccd6e8; font-size: 13.5px; }

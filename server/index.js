@@ -143,12 +143,29 @@ const DEFAULT_SETTINGS = {
   logo: '',
   theme: 'auto',
   accent: '#3b6cf6',
-  loginSubtitle: '元数据驱动低代码平台'
+  loginSubtitle: '元数据驱动低代码平台',
+  /* 登录页左侧区 */
+  loginHeroTitle: '配置出业务系统\n不用等排期',
+  loginHeroDesc: '数据建模 · 页面编排 · 联动规则 · 自动化流程 · 三级权限 · 多数据源',
+  loginPoints: ['15 种字段类型，含图片与附件', '可视化联动规则，不用写表达式', '分享链接可设有效期，只读查询'],
+  loginBg: '',
+  /* 登录页演示账号 */
+  showDemoAccounts: true,
+  demoAccounts: [
+    { label: '管理员', username: 'admin', password: 'admin123' },
+    { label: '编辑者', username: 'manager', password: 'manager123' },
+    { label: '查看者', username: 'viewer', password: 'viewer123' }
+  ]
 }
 
 function getSettings() {
   const row = get("SELECT value FROM sys_setting WHERE key = 'app'")
-  return { ...DEFAULT_SETTINGS, ...parseJSON(row?.value, {}) }
+  const saved = parseJSON(row?.value, {})
+  const merged = { ...DEFAULT_SETTINGS, ...saved }
+  if (!Array.isArray(merged.loginPoints)) merged.loginPoints = DEFAULT_SETTINGS.loginPoints
+  if (!Array.isArray(merged.demoAccounts)) merged.demoAccounts = DEFAULT_SETTINGS.demoAccounts
+  if (typeof merged.showDemoAccounts !== 'boolean') merged.showDemoAccounts = true
+  return merged
 }
 function saveSettings(patch) {
   const next = { ...getSettings(), ...patch }

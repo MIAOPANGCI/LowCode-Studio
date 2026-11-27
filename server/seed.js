@@ -41,7 +41,23 @@ export async function ensureSeed() {
   if (!get("SELECT key FROM sys_setting WHERE key = 'app'")) {
     run('INSERT INTO sys_setting (key,value) VALUES (?,?)', [
       'app',
-      JSON.stringify({ title: 'LowCode Studio', logo: '', theme: 'auto', accent: '#3b6cf6', loginSubtitle: '元数据驱动低代码平台' })
+      JSON.stringify({
+        title: 'LowCode Studio',
+        logo: '',
+        theme: 'auto',
+        accent: '#3b6cf6',
+        loginSubtitle: '元数据驱动低代码平台',
+        loginHeroTitle: '配置出业务系统\n不用等排期',
+        loginHeroDesc: '数据建模 · 页面编排 · 联动规则 · 自动化流程 · 三级权限 · 多数据源',
+        loginPoints: ['15 种字段类型，含图片与附件', '可视化联动规则，不用写表达式', '分享链接可设有效期，只读查询'],
+        loginBg: '',
+        showDemoAccounts: true,
+        demoAccounts: [
+          { label: '管理员', username: 'admin', password: 'admin123' },
+          { label: '编辑者', username: 'manager', password: 'manager123' },
+          { label: '查看者', username: 'viewer', password: 'viewer123' }
+        ]
+      })
     ])
   }
 

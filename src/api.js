@@ -40,6 +40,7 @@ const qs = (params = {}) => {
 
 export const api = {
   /* 认证 */
+  health: () => request('/api/health'),
   login: (body) => request('/api/auth/login', { method: 'POST', body }),
   me: () => request('/api/auth/me'),
   publicSettings: () => request('/api/public/settings'),
