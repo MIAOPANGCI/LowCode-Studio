@@ -1,170 +1,266 @@
 # LowCode Studio
 
-一个元数据驱动的低代码平台原型：**自定义数据源（建模）→ 自定义字段 → 自定义页面区块 → 自定义操作**，全部通过配置完成，不需要为每个业务写一套增删改查。
+元数据驱动的低代码平台：**自定义数据源 → 自定义字段 → 自定义页面 → 自定义操作 → 自动化流程**，全部通过配置完成，不需要为每个业务写一套增删改查。
 
-思路对标 NocoBase 的「数据模型 + 区块 + 操作」三层结构，后端零原生依赖（Node 内置 SQLite），前端 Vue 3 + Element Plus。
+对标 NocoBase 的「数据模型 + 区块 + 操作」三层结构。后端 Node + 内置 SQLite（零原生依赖），前端 Vue 3 + Element Plus。
+
+当前版本 **v0.2.0**，更新内容见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ---
 
 ## 快速开始
 
 ```bash
-npm install          # 首次
-npm run dev          # 后端 :3001 + 前端 :5173（自动代理 /api）
+npm install
+npm run dev        # 后端 :3001 + 前端 :5173
 ```
 
-生产模式（单端口，前端打包后由 Express 托管）：
+生产模式：
 
 ```bash
 npm run build
-npm start            # http://localhost:3001
+npm start          # http://localhost:3001
 ```
 
-首次启动会自动初始化演示数据（客户档案 / 销售合同 / 2 个页面 / 9 条记录）。删掉 `data/` 目录重启即可恢复初始状态。
+首次启动自动初始化演示数据（客户档案 / 销售合同 / 2 个页面 / 1 条自动化流程 / 1 个导出模板）。删除 `data/` 目录重启即可恢复初始状态。
+
+### 默认账号
+
+| 角色 | 账号 | 密码 | 能做什么 |
+| --- | --- | --- | --- |
+| 管理员 | `admin` | `admin123` | 全部：建模、设计、数据、用户、备份、数据源、更新 |
+| 编辑者 | `manager` | `manager123` | 建模、设计页面、增删改数据、导出、分享、自动化；看不到用户与系统设置 |
+| 查看者 | `viewer` | `viewer123` | 只读：浏览页面、查询与分页，所有写按钮隐藏且接口拒绝 |
+
+登录后建议先到「系统设置」改密码、换 Logo 与主题。
 
 ---
 
-## 功能一览
+## 功能
 
 | 模块 | 能力 |
 | --- | --- |
-| 数据建模 | 可视化建表、15 种字段类型、必填/唯一/默认值、选项配色、字段排序、关联其他表 |
-| 物理结构同步 | 新增字段自动 `ALTER TABLE ADD COLUMN`，改名 `RENAME COLUMN`，删除字段 `DROP COLUMN`，唯一字段自动建索引 |
-| 页面设计 | 页面 → 区块（表格 / 表单 / 说明），区块排序、绑定数据表、配置显示列、每页条数、默认排序、搜索/多选/序号开关 |
-| 操作配置 | 8 种动作：新建、编辑、删除、批量删除、导出 CSV、刷新、**服务端脚本**、**外部接口**，可选工具栏或行内，二次确认、图标、样式 |
-| 联动规则 | 字段级 `visibleWhen` / `disabledWhen` / `requiredWhen` / `computed` 表达式，表单实时生效 |
-| 运行时不写代码 | 列表、分页、远程排序、关键字搜索、表单校验、关联下拉、金额/百分比/选项标签格式化全部由元数据驱动 |
-| 自动保存 | 设计器所有改动 450ms 防抖写回元数据，刷新后保持 |
+| 数据建模 | 可视化建表；**20 种字段类型**；必填/唯一/默认值/选项配色/排序/关联；字段类型说明面板 |
+| 物理结构同步 | 加字段自动 `ADD COLUMN`、改名 `RENAME COLUMN`、删除 `DROP COLUMN`，唯一字段自动建索引 |
+| 页面设计 | 页面 → 区块（表格 / 表单 / 说明）；绑定数据表、配置列、每页条数、默认排序、搜索/多选/序号 |
+| 操作配置 | 8 种动作：新建、编辑、删除、批量删除、导出、刷新、**服务端脚本**、**外部接口**；工具栏或行内、二次确认、图标、样式 |
+| 联动规则 | **可视化条件-动作构建器**（不用写表达式）+ 表达式高级模式 |
+| 文件字段 | 图片单图预览、附件多文件上传下载，单文件 8MB，存 `data/uploads` |
+| 权限 | 三级角色 + Token 鉴权；接口级 + 界面级双重控制 |
+| 分享 | 生成带有效期的只读链接，只能查询，无任何写入口 |
+| 自动化 | 创建/更新/删除触发或定时执行；条件过滤；更新字段/脚本/接口/通知；执行日志 |
+| 备份 | 整站 JSON 导出与导入（含元数据、数据、用户、设置、模板、流程） |
+| 导出模板 | 自定义列与顺序、表头名、标题/副标题/页脚、文件名 |
+| 多数据源 | 业务数据可放 SQLite / MySQL / Oracle；可测试连接；元数据固定本地 SQLite |
+| 主题 | 跟随系统 / 浅色 / 深色；品牌主色、系统名称、登录副标题、Logo |
+| 版本 | 版本号、Git 提交、检查 GitHub 更新、一键 pull + install、内置更新日志 |
 
-演示里可以直接体验：客户列表「升为 A 类」是配置出来的脚本操作，「A 类客户必须填联系电话」是配置出来的必填规则。
+---
+
+## 字段类型
+
+| 类型 | 说明 | 类型 | 说明 |
+| --- | --- | --- | --- |
+| 单行文本 | 名称、编号 | 单选 | 状态、等级（带颜色标签） |
+| 多行文本 | 备注、描述 | 多选 | 标签、工艺 |
+| 数字 | 任意小数 | 关联记录 | 指向另一张表的记录 |
+| 整数 | 件数、人数 | 图片 | 单图，缩略图可放大 |
+| 金额 | 带 ¥ 与千分位 | 附件 | 多文件，可下载 |
+| 百分比 | 存 85 显示 85% | 颜色 | 色值，取色器 + 色块 |
+| 开关 | 是/否 | 评分 | 1-5 星 |
+| 日期 / 日期时间 | 文本存 YYYY-MM-DD | 邮箱 / 链接 / 手机号 | 带格式校验 |
+| JSON | 给开发预留的结构 | | |
+
+建模页右上角「字段类型说明」有每种类型的适用场景、存储方式与示例；添加字段时也会实时显示。
+
+---
+
+## 联动规则
+
+给字段配规则，运行时实时生效。界面里是这样操作的：
+
+> 当「客户等级」**等于**「A 类重点」时 → **设为必填**
+
+支持 11 个条件操作符（等于/不等于/大于/小于/包含/为空/不为空/为真/为假…）、多条件「全部满足 / 任一满足」、7 种动作（显示、隐藏、必填、选填、禁用、启用、自动赋值给某字段）。
+
+存储结构：
+
+```json
+{
+  "list": [
+    {
+      "when": { "logic": "and", "conditions": [{ "field": "level", "op": "eq", "value": "A" }] },
+      "action": "require"
+    }
+  ]
+}
+```
+
+程序员仍可用「高级：表达式模式」：`visibleWhen` / `requiredWhen` / `disabledWhen` / `computed`，例如 `amount > 100000 && level === 'A'`。
+
+---
+
+## 脚本操作与返回值
+
+脚本在服务端 `node:vm` 中执行，上下文有 `ids`、`recordId`、`payload`、`message()`、`db.query/one/run/insert/update/remove`，**请使用 `await`**，超时 8 秒。
+
+```js
+if (!ids.length) throw new Error('请先选择记录')
+for (const id of ids) {
+  await db.run("UPDATE t_customer SET level = 'A' WHERE id = ?", [id])
+}
+message('已将 ' + ids.length + ' 个客户升为 A 类')
+return { affected: ids.length }
+```
+
+**返回值怎么显示**：`message()` 的内容以顶部提示条展示；`return` 的值默认不打扰用户，只有勾选操作配置里的「弹窗显示返回值」才会弹窗（v0.1 是强制弹，v0.2 已改为可选）。所以上面这段只会看到「已将 1 个客户升为 A 类」，不会再弹出 `{"affected":1}`。
+
+---
+
+## 自动化流程
+
+「自动化流程」页面可配置：
+
+- **触发**：记录创建后 / 更新后 / 删除后 / 每 N 分钟
+- **条件**：字段 + 操作符 + 值，可多条（满足全部/任一）
+- **动作**：更新字段（支持 `{{字段名}}`）、执行脚本、调用外部接口、发出通知
+
+演示流程：合同创建且金额 ≥ 500000 → 把关联客户升级为 A 类。新建一条 80 万合同即可在「日志」里看到执行结果。
+
+---
+
+## 分享
+
+在页面设计器、运行时页或页面列表点「分享」，选择有效期（1 小时 / 1 天 / 7 天 / 永久）生成链接 `/s/<token>`。
+
+分享页**只渲染表格区块**（表单区块被剔除），且区块配置里 `actions` 被清空、勾选列被关闭；数据接口独立为 `/api/share/:token/data/:name`，只允许查询该页面绑定过的数据表。过期或禁用后立即 404。
+
+---
+
+## 权限设计
+
+```
+角色        建模  页面设计  数据读写  数据只读  用户管理  备份/数据源/更新
+管理员      ✓     ✓         ✓        ✓         ✓        ✓
+编辑者      ✓     ✓         ✓        ✓         ✗        ✗
+查看者      ✗     ✗         ✗        ✓         ✗        ✗
+```
+
+- 登录返回 HMAC 签名 Token（默认 7 天），前端存 localStorage，请求带 `Authorization: Bearer`。
+- 后端 `/api` 全局鉴权，写接口统一 `requireWrite`，管理接口 `requireAdmin`。
+- 前端按角色隐藏菜单与按钮，只是体验层，真正的拦截在后端。
+
+---
+
+## 多数据源
+
+- 元数据（表/字段/页面/区块/用户…）固定存 `data/lowcode.db`（SQLite）。
+- 业务表按集合上配置的 `datasource` 决定落在哪个库，支持 SQLite / MySQL / Oracle。
+- 「系统设置 → 数据源」可新增、编辑、测试连接；新建数据表时选择目标数据源。
+- **MySQL / Oracle 需要先装驱动**：`npm i mysql2` / `npm i oracledb`。本机没有对应数据库实例，这两条驱动路径**尚未联调**，SQLite 路径已完整验证。
+
+---
+
+## 备份与导入
+
+- 导出：`系统设置 → 备份与恢复 → 下载备份文件`，得到一个 JSON（元数据 + 全部记录 + 用户 + 设置 + 模板 + 流程）。
+- 导入：选择 JSON → 确认覆盖 → 重建表结构与数据。**导入会先清空现有业务表与页面配置**，建议先导出当前备份。
+- 导入保留页面 ID，分享链接不会失效。
+
+---
+
+## 主题与品牌
+
+「系统设置 → 外观与品牌」：
+
+- 主题：跟随系统（监听 `prefers-color-scheme`）/ 浅色 / 深色
+- 品牌主色：影响按钮、选中态、链接与图表色
+- 系统名称、登录页副标题、Logo（上传图片，不上传则用字母标识）
+
+---
+
+## 版本与更新
+
+- 版本号在 `package.json`，更新内容在 `CHANGELOG.md`。
+- 系统设置「版本与更新」可查看版本、Node、数据库路径、Git 提交与远程仓库。
+- 「检查更新」读取 `https://api.github.com/repos/MIAOPANGCI/LowCode-Studio/commits`，对比本地提交。
+- 「立即更新」执行 `git pull --ff-only` + `npm install`，需要目录是 Git 仓库且已配置 `origin`（本仓库已初始化并关联到该地址）。
 
 ---
 
 ## 架构
 
 ```
-元数据（SQLite 系统表）                 物理数据
-┌──────────────────────┐          ┌─────────────────────┐
-│ sys_collection 集合   │──建表───▶│ t_customer          │
-│ sys_field      字段   │──加列───▶│  id/created_at/...  │
-│ sys_page       页面   │          │  name/level/amount  │
-│ sys_block      区块   │          └─────────────────────┘
+元数据（SQLite）                        业务数据（可切数据源）
+┌──────────────────────┐         ┌─────────────────────────┐
+│ sys_collection       │─建表───▶│ t_customer              │
+│ sys_field            │─加列───▶│  id / created_at / ...  │
+│ sys_page / sys_block │         │  name / level / logo    │
+│ sys_user / sys_share │         └─────────────────────────┘
+│ sys_flow / sys_setting│
+│ sys_export_template  │
 └──────────┬───────────┘
-           │ GET /api/pages/:id
+           │ /api/pages/:id
            ▼
-  前端渲染器 BlockRenderer
-           │ table → SchemaTable（列表 + 弹窗表单）
-           │ form  → SchemaForm（单条录入）
-           └ markdown → 说明区块
+    BlockRenderer → SchemaTable（列表+弹窗表单）/ SchemaForm / 说明区块
 ```
-
-关键点：**业务表结构由元数据推导，界面由区块配置推导，两者都不落地成代码。**
 
 ### 目录
 
 ```
 server/
-  db.js        元数据表、字段类型映射、动态 DDL、值序列化与校验
-  data.js      通用查询构造器（过滤/搜索/排序/分页）、CRUD、导出、操作执行器
+  drivers.js   数据源驱动（SQLite/MySQL/Oracle），方言 DDL 与分页
+  db.js        元数据表、字段类型、动态 DDL、值序列化、校验
+  data.js      查询构造、CRUD、导出、操作执行、记录事件钩子
+  auth.js      密码哈希、Token、角色与中间件
+  backup.js    整站导出/导入
+  flows.js     自动化流程 CRUD、条件求值、动作执行、定时调度
   seed.js      演示数据
   index.js     REST API + 静态托管
 src/
-  views/       Dashboard / Modeling / DesignerList / Designer / Runtime
-  components/  SchemaForm（动态表单 + 规则）/ SchemaTable（列表 + CRUD）/ BlockRenderer / FieldDialog / ActionEditor
-  utils/       表达式求值、类型与格式化
-scripts/       e2e.mjs（运行时回归）、designer-e2e.mjs（设计器回归）
+  views/       Login / Dashboard / Modeling / DesignerList / Designer / Runtime
+               Flows / Users / Settings / ShareView
+  components/  SchemaForm / SchemaTable / BlockRenderer / FieldDialog
+               RuleBuilder / FileUploader / ActionEditor / ShareDialog
+  utils/       fieldTypes（含使用说明）/ rules（规则求值与文案）/ format
+scripts/
+  e2e.mjs          运行时回归（16 项）
+  designer-e2e.mjs 设计器回归（10 项）
+  e2e-v2.mjs       v0.2 全功能回归（23 项：权限/上传/备份/分享/自动化/规则/主题）
 ```
 
 ---
 
-## 元数据模型
-
-**字段类型 → 存储类型**
-
-| 类型 | SQLite | 说明 |
-| --- | --- | --- |
-| string / text / email / url / select / date / datetime | TEXT | date 存 `YYYY-MM-DD` |
-| number / money / percent | REAL | 前端按类型格式化 |
-| integer / boolean | INTEGER | boolean 存 0/1，读写自动转换 |
-| multiselect / json / relation(多条) | TEXT | JSON 字符串，读写自动 parse |
-| relation(单条) | TEXT | 存目标记录 id |
-
-**区块配置（`sys_block.config`）示例**
-
-```json
-{
-  "columns": ["name", "level", "amount", "active"],
-  "pageSize": 10,
-  "orderBy": "id",
-  "orderDir": "desc",
-  "searchable": true,
-  "selection": true,
-  "showIndex": false,
-  "formFields": [],
-  "filter": {},
-  "actions": [
-    { "key": "create", "title": "新建", "type": "create", "scope": "toolbar", "icon": "Plus", "style": "primary" },
-    { "key": "mark_vip", "title": "升为 A 类", "type": "script", "scope": "toolbar",
-      "config": { "code": "for (const id of ids) { db.run(\"UPDATE t_customer SET level='A' WHERE id=?\", [id]) } message('已完成')" } }
-  ]
-}
-```
-
-`columns` / `formFields` 为空数组时表示使用该表全部字段。
-
-**联动规则（`sys_field.rules`）**
-
-```json
-{ "visibleWhen": "level === 'A'", "requiredWhen": "level === 'A'", "computed": "amount * 0.13" }
-```
-
-表达式在表单数据作用域内求值，可直接引用同表其他字段。
-
----
-
-## API
+## 主要 API
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/meta` | 集合 + 页面清单（带记录数/字段数） |
+| POST | `/api/auth/login` | 登录，返回 token |
+| GET | `/api/meta` | 集合 + 页面 + 角色 + 数据源 |
 | GET/POST/PUT/DELETE | `/api/collections[/:name]` | 集合 CRUD（建表/删表） |
 | GET/POST/PUT/DELETE | `/api/collections/:name/fields[/:field]` | 字段 CRUD（同步物理列） |
-| PUT | `/api/collections/:name/fields-order` | 字段排序 |
-| GET/POST/PUT/DELETE | `/api/pages[/:id]` | 页面 CRUD（GET 带区块） |
-| POST | `/api/pages/:id/blocks` | 新增区块 |
-| PUT/DELETE | `/api/blocks/:id` | 区块配置 |
+| GET/POST/PUT/DELETE | `/api/pages[/:id]` · `/api/blocks/:id` | 页面与区块 |
 | GET | `/api/data/:name` | 列表：`page` `pageSize` `sort` `order` `q` `filter` |
-| POST/PUT/DELETE | `/api/data/:name[/:id]` | 记录 CRUD（服务端校验必填/唯一/选项） |
-| GET | `/api/data/:name/options` | 关联下拉选项 |
-| GET | `/api/data/:name/export` | 导出 CSV（带 BOM，Excel 直开） |
+| POST/PUT/DELETE | `/api/data/:name[/:id]` | 记录 CRUD（服务端校验必填/唯一/格式） |
 | POST | `/api/data/:name/action` | 执行自定义操作（脚本 / 外部请求） |
+| GET | `/api/data/:name/export?templateId=` | 按模板导出 CSV |
+| POST | `/api/upload` | base64 上传，返回 `/uploads/...` |
+| GET/POST/DELETE | `/api/templates` · `/api/shares` | 导出模板 / 分享 |
+| GET/POST/PUT/DELETE | `/api/flows` · `/api/flows/:id/run` · `/api/flows/logs` | 自动化 |
+| GET/POST/PUT/DELETE | `/api/users` | 用户（管理员） |
+| GET/PUT | `/api/settings` | 主题与品牌（PUT 需管理员） |
+| GET/POST | `/api/backup/export` · `/api/backup/import` | 备份（管理员） |
+| GET/POST | `/api/system/info` · `/check-update` · `/update` | 版本与更新（管理员） |
+| GET | `/api/share/:token` · `/data/:name` | 匿名只读分享 |
 
-`filter` 支持 `{ "level": { "op": "eq", "value": "A" } }`，op 可选：`eq ne like notlike in notin gt gte lt lte between isnull notnull`。
-
-**脚本操作上下文**：`ids`、`recordId`、`payload`、`message()`、`db.query/run/insert/update/remove`、`db.table`，支持 `await`，5 秒超时。
+`filter` 示例：`{"level":{"op":"eq","value":"A"},"amount":{"op":"gte","value":500000}}`，op 可选 `eq ne like notlike in notin gt gte lt lte between isnull notnull`。
 
 ---
 
-## 扩展方向
-
-1. **外部数据源**：在 `sys_collection` 增加 `source`（`local` / `mysql` / `rest`）与连接配置，把 `data.js` 的查询执行层抽成 driver 接口即可，界面层无需改动。
-2. **权限**：给 `sys_page` / `sys_block` / `sys_action` 加角色可见性，前端按角色过滤区块与按钮，后端在 `/api/data` 校验。
-3. **工作流**：`sys_action.type = 'workflow'`，把操作执行器接到审批引擎（脚本已是最灵活的兜底）。
-4. **区块类型**：新增图表/看板只需在 `BlockRenderer` 增加一个分支 + 设计器里一个配置面板。
-
 ## 已知限制
 
-- 内置数据源为单机 SQLite，未做多实例与并发写优化；**没有登录鉴权**，仅适合本地/内网使用。
-- 脚本操作在服务端 `node:vm` 中执行，`vm` 不是安全沙箱，不要开放给不可信用户。
-- 字段类型变更（如 string → number）只改元数据，不做历史数据迁移。
-- 删除字段/数据表会真实删列删表，界面有二次确认但没有回收站。
-
-## 回归测试
-
-```bash
-npm run build && npm start        # 另开一个终端
-node scripts/e2e.mjs              # 运行时 16 项：CRUD/搜索/校验/联动/脚本/导出
-node scripts/designer-e2e.mjs     # 设计器 10 项：增删区块/改列/配操作/持久化
-```
-
-（脚本用无头 Edge + CDP 驱动真实点击，跑完会自行清理测试数据。）
+- **没有多租户**，单实例单组织使用；SQLite 单机写入，高并发场景建议切 MySQL。
+- 脚本与自动化脚本运行在 `node:vm`，`vm` 不是安全沙箱，只适合可信用户（管理员/编辑者）。
+- MySQL / Oracle 驱动路径未在真实实例上联调，接入前请先「测试连接」并小范围验证。
+- 字段类型变更（如文本 → 数字）只改元数据，不做历史数据迁移；删字段/删表是真删，没有回收站。
+- 分享页只支持查询，不支持按字段脱敏；对外分享前请用导出模板裁剪敏感列。

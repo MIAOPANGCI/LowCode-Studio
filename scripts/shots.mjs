@@ -75,6 +75,23 @@ await ev(`localStorage.removeItem('lowcode.auth')`)
 await go(`${BASE}/s/${share.token}`, 3000)
 await shot('v2-share')
 
+// 浅色
+await fetch(BASE + '/api/settings', {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + login.token },
+  body: JSON.stringify({ theme: 'light' })
+})
+await ev(`localStorage.setItem('lowcode.auth', JSON.stringify(${JSON.stringify({ token: login.token, user: login.user })}))`)
+await go(BASE + '/', 2600)
+await shot('v3-light-dashboard')
+await go(BASE + '/modeling', 2800)
+await shot('v3-light-modeling')
+await go(BASE + '/app/1', 2800)
+await shot('v3-light-runtime')
+await go(BASE + '/settings', 2600)
+await shot('v3-light-settings')
+console.log('NAV BG:', await ev(`[...document.querySelectorAll('.nav-item')].map(n=>({t:n.innerText.trim().slice(0,6), cls:n.className, bg:getComputedStyle(n).backgroundColor}))`))
+
 // 夜间模式
 await fetch(BASE + '/api/settings', {
   method: 'PUT',
