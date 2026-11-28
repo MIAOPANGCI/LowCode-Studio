@@ -102,6 +102,8 @@ export const api = {
   createTemplate: (body) => request('/api/templates', { method: 'POST', body }),
   updateTemplate: (id, body) => request(`/api/templates/${id}`, { method: 'PUT', body }),
   deleteTemplate: (id) => request(`/api/templates/${id}`, { method: 'DELETE' }),
+  previewTemplate: (body) => request('/api/templates/preview', { method: 'POST', body }),
+  previewTemplateById: (id) => request(`/api/templates/${id}/preview`),
 
   /* 分享 */
   shares: () => request('/api/shares'),

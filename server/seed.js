@@ -161,6 +161,79 @@ export async function ensureSeed() {
     addField('contract', f, i + 1)
   })
 
+  /* --------------------- 功能演示：一张表覆盖所有字段类型 ------------------ */
+  run('INSERT INTO sys_collection (name,title,description,icon,datasource) VALUES (?,?,?,?,?)', [
+    'showcase',
+    '功能演示',
+    '一张表覆盖 32 种字段类型与联动规则，配合「功能演示」页面查看效果',
+    'MagicStick',
+    'default'
+  ])
+  const showcaseFields = [
+    S('code', '单号', 'auto_number', { config: { prefix: 'DEMO' } }),
+    S('title', '标题', 'string', { required: true, placeholder: '例如：A 型外壳打样' }),
+    S('summary', '摘要', 'text'),
+    S('detail', '详情', 'richtext'),
+    S('qty', '数量', 'number'),
+    S('count', '件数', 'integer'),
+    S('price', '单价', 'money'),
+    S('discount', '折扣', 'percent'),
+    S('progress', '进度', 'progress'),
+    S('cost_time', '耗时', 'duration'),
+    S('urgent', '加急', 'boolean'),
+    S('due_date', '交付日期', 'date', {
+      rules: {
+        logic: 'and',
+        list: [
+          {
+            when: { logic: 'and', conditions: [{ field: 'tags', op: 'contains', value: 'urgent' }] },
+            action: 'require'
+          }
+        ]
+      }
+    }),
+    S('remind_at', '提醒时间', 'datetime'),
+    S('category', '分类', 'select', {
+      default_value: 'sample',
+      options: [
+        { label: '打样', value: 'sample', color: '#409eff' },
+        { label: '量产', value: 'mass', color: '#67c23a' },
+        { label: '返修', value: 'repair', color: '#e6a23c' }
+      ]
+    }),
+    S('tags', '标签', 'multiselect', {
+      options: [
+        { label: '加急', value: 'urgent', color: '#f56c6c' },
+        { label: '外协', value: 'outsource', color: '#909399' },
+        { label: '质检', value: 'qc', color: '#409eff' }
+      ]
+    }),
+    S('customer_id', '客户', 'relation', { relation_target: 'customer' }),
+    S('cover', '封面图', 'image'),
+    S('attachments', '附件', 'file'),
+    S('color', '标识色', 'color'),
+    S('score', '评分', 'rating'),
+    S('phone', '联系电话', 'phone'),
+    S('email', '邮箱', 'email'),
+    S('website', '参考链接', 'url'),
+    S('extra', '扩展信息', 'json'),
+    S('owner', '负责人', 'user'),
+    S('members', '协作人', 'users'),
+    S('place', '交付地点', 'location'),
+    S('customer_level', '客户等级（自动）', 'lookup', {
+      config: { source: 'customer', matchLocal: 'customer_id', matchTarget: 'id', sourceField: 'level' }
+    }),
+    S('created_at', '创建时间', 'created_at'),
+    S('updated_at', '更新时间', 'updated_at'),
+    S('created_by', '创建人', 'created_by'),
+    S('updated_by', '更新人', 'updated_by')
+  ]
+  showcaseFields.forEach((f, i) => {
+    createPhysicalTableSync('showcase')
+    addPhysicalColumnSync('showcase', f)
+    addField('showcase', f, i + 1)
+  })
+
   /* ------------------------------- 页面 ---------------------------------- */
   const pageRes = run('INSERT INTO sys_page (name,title,icon,sort,is_home) VALUES (?,?,?,?,?)', [
     'customer_center',
@@ -247,6 +320,81 @@ return { affected: ids.length };`
     1
   ])
 
+  /* 功能演示页：说明 + 表格 + 快速登记 */
+  const demoPageRes = run('INSERT INTO sys_page (name,title,icon,sort,is_home) VALUES (?,?,?,?,?)', [
+    'showcase_demo',
+    '功能演示',
+    'MagicStick',
+    3,
+    0
+  ])
+  const demoPageId = Number(demoPageRes.lastInsertRowid)
+
+  run('INSERT INTO sys_block (page_id,type,title,collection_name,config,sort) VALUES (?,?,?,?,?,?)', [
+    demoPageId,
+    'markdown',
+    '',
+    '',
+    JSON.stringify({
+      content: [
+        '## 这张演示表用了全部 32 种字段类型',
+        '**自动类**：单号（自动编号 DEMO-日期-序号）、客户等级（按客户自动带出）、创建/更新时间、创建人/更新人。',
+        '**输入类**：单行/多行/富文本、数量与件数、单价（¥）、折扣（%）、进度（滑块）、耗时（秒→1h30m）、加急（开关）、日期与时间、分类（单选）、标签（多选）、客户（关联）、封面图、附件、标识色、评分、电话、邮箱、链接、扩展信息（JSON）、负责人（成员）、协作人（多选成员）、交付地点。',
+        '**联动规则**：标签里勾了「加急」→ 交付日期自动变必填。试试在下面「快速登记」里勾选加急。',
+        '**自动化**：新建且加急 → 写一条提醒到自动化日志。',
+        '**打印模板**：系统设置 → 导出模板里有「工单打印模板（版式）」，可预览与导出。'
+      ].join('\n')
+    }),
+    1
+  ])
+
+  run('INSERT INTO sys_block (page_id,type,title,collection_name,config,sort) VALUES (?,?,?,?,?,?)', [
+    demoPageId,
+    'table',
+    '演示数据',
+    'showcase',
+    JSON.stringify({
+      columns: ['code', 'title', 'category', 'customer_id', 'price', 'progress', 'score', 'owner', 'urgent', 'due_date'],
+      pageSize: 10,
+      orderBy: 'id',
+      orderDir: 'desc',
+      showIndex: false,
+      selection: true,
+      searchable: true,
+      filter: {},
+      formFields: [],
+      actions: [
+        { key: 'create', title: '新建', type: 'create', scope: 'toolbar', icon: 'Plus', style: 'primary' },
+        { key: 'export', title: '导出', type: 'export', scope: 'toolbar', icon: 'Download' },
+        { key: 'refresh', title: '刷新', type: 'refresh', scope: 'toolbar', icon: 'Refresh' },
+        {
+          key: 'finish',
+          title: '标记完成',
+          type: 'script',
+          scope: 'toolbar',
+          icon: 'CircleCheck',
+          config: {
+            code: "if (!ids.length) throw new Error('请先选择记录');\nfor (const id of ids) {\n  await db.run('UPDATE t_showcase SET progress = 100 WHERE id = ?', [id]);\n}\nmessage('已将 ' + ids.length + ' 条记录进度置为 100%');\nreturn { affected: ids.length };"
+          }
+        },
+        { key: 'edit', title: '编辑', type: 'edit', scope: 'row', style: 'primary' },
+        { key: 'delete', title: '删除', type: 'delete', scope: 'row', style: 'danger', confirm: '确定删除该记录？' }
+      ]
+    }),
+    2
+  ])
+
+  run('INSERT INTO sys_block (page_id,type,title,collection_name,config,sort) VALUES (?,?,?,?,?,?)', [
+    demoPageId,
+    'form',
+    '快速登记',
+    'showcase',
+    JSON.stringify({
+      formFields: ['title', 'category', 'customer_id', 'price', 'due_date', 'tags', 'detail']
+    }),
+    3
+  ])
+
   /* ------------------------------- 数据 ---------------------------------- */
   const customers = [
     { name: '宁波精成车业', level: 'A', industry: 'auto', contact: '王海涛', phone: '13805741234', email: 'wang@jc-auto.cn', amount: 1860000, rating: 5, active: true, signed_at: '2023-04-12', remark: '年度框架协议，季度结算' },
@@ -266,6 +414,88 @@ return { affected: ids.length };`
   ]
   for (const c of contracts) await insertRecord('contract', c, { silent: true, actor: '系统初始化' })
 
+  const showcaseRows = [
+    {
+      title: 'A 型外壳打样',
+      summary: '客户要求 3 天内出首件',
+      detail: '<p>材料 <b>PC+ABS</b>，色号 RAL9010，表面细咬花。</p>',
+      qty: 120.5,
+      count: 120,
+      price: 18.6,
+      discount: 95,
+      progress: 45,
+      cost_time: 5400,
+      urgent: true,
+      due_date: '2026-12-02',
+      remind_at: '2026-12-01 09:00:00',
+      category: 'sample',
+      tags: ['urgent', 'qc'],
+      customer_id: ids['宁波精成车业'],
+      color: '#3b6cf6',
+      score: 5,
+      phone: '13805741234',
+      email: 'wang@jc-auto.cn',
+      website: 'https://example.com/spec',
+      extra: { mold: 'M-1024', cavity: 2 },
+      owner: 'admin',
+      members: ['admin', 'manager'],
+      place: '宁波市鄞州区姜山镇'
+    },
+    {
+      title: '冰箱面板小批量',
+      summary: '首批 300 件试产',
+      detail: '<p>按上一版色板生产，注意<b>色差 ≤ 1.0</b>。</p>',
+      qty: 300,
+      count: 300,
+      price: 26,
+      discount: 100,
+      progress: 100,
+      cost_time: 7200,
+      urgent: false,
+      due_date: '2026-11-20',
+      remind_at: '',
+      category: 'mass',
+      tags: ['qc'],
+      customer_id: ids['合肥美菱配套'],
+      color: '#67c23a',
+      score: 4,
+      phone: '13655556666',
+      email: 'zhangwei@meiling.cn',
+      website: '',
+      extra: { line: '2 号注塑机' },
+      owner: 'manager',
+      members: ['manager'],
+      place: '合肥市经开区'
+    },
+    {
+      title: '旧模具返修',
+      summary: '滑块磨损，需补焊后抛光',
+      detail: '<p>返修后需做 <b>200 模次</b> 试模验证。</p>',
+      qty: 1,
+      count: 1,
+      price: 3200,
+      discount: 100,
+      progress: 20,
+      cost_time: 1800,
+      urgent: false,
+      due_date: '',
+      remind_at: '',
+      category: 'repair',
+      tags: ['outsource'],
+      customer_id: ids['常州新程精密'],
+      color: '#e6a23c',
+      score: 3,
+      phone: '',
+      email: 'chenlei@xincheng.com',
+      website: '',
+      extra: { mold: 'M-0771' },
+      owner: 'admin',
+      members: [],
+      place: '常州市武进区'
+    }
+  ]
+  for (const r of showcaseRows) await insertRecord('showcase', r, { silent: true, actor: '系统初始化' })
+
   /* ---------------------------- 导出模板 / 自动化 -------------------------- */
   run('INSERT INTO sys_export_template (name,collection_name,config) VALUES (?,?,?)', [
     '客户外发名单',
@@ -282,6 +512,36 @@ return { affected: ids.length };`
         { field: 'phone', title: '联系电话' }
       ]
     })
+  ])
+
+  run('INSERT INTO sys_export_template (name,collection_name,config) VALUES (?,?,?)', [
+    '工单打印模板（版式）',
+    'showcase',
+    JSON.stringify({
+      layout: 'grid',
+      title: '工单打印单',
+      subtitle: '版式模板示例：标题 / 表头 / 数据行 / 页脚',
+      footer: '本单由 LowCode Studio 生成',
+      fileName: '工单打印单',
+      grid: {
+        cols: 4,
+        rows: [
+          { type: 'title', cells: ['工单打印单'] },
+          { type: 'header', cells: ['单号', '标题 / 客户', '金额', '进度'] },
+          { type: 'data', cells: ['{{code}}', '{{title}} / {{customer_id}}', '{{price}}', '{{progress}}'] },
+          { type: 'data', cells: ['分类：{{category}}', '负责人：{{owner}}', '交付：{{due_date}}', '标签：{{tags}}'] },
+          { type: 'footer', cells: ['打印人：{{created_by}} · 打印时间 {{today}}'] }
+        ]
+      }
+    })
+  ])
+
+  run('INSERT INTO sys_flow (name,collection_name,event,`condition`,actions,enabled) VALUES (?,?,?,?,?,1)', [
+    '加急工单提醒',
+    'showcase',
+    'created',
+    JSON.stringify({ logic: 'and', conditions: [{ field: 'urgent', op: 'truthy' }] }),
+    JSON.stringify([{ type: 'notify', message: '收到加急工单：{{title}}' }])
   ])
 
   run('INSERT INTO sys_flow (name,collection_name,event,`condition`,actions,enabled) VALUES (?,?,?,?,?,1)', [

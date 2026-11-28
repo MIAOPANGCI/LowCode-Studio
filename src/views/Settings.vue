@@ -172,22 +172,39 @@
             <el-table-column label="内容" min-width="220">
               <template #default="{ row }">
                 <span class="tiny muted">
-                  {{ (row.config.columns || []).length }} 列
-                  <template v-if="row.config.title"> · 标题「{{ row.config.title }}」</template>
-                  <template v-if="row.config.footer"> · 含页脚</template>
+                  <template v-if="row.config.layout === 'grid'">
+                    版式模板 · {{ row.config.grid?.cols || 0 }} 列
+                    <template v-if="row.config.grid?.rows"> · {{ row.config.grid.rows.length }} 行</template>
+                  </template>
+                  <template v-else>
+                    {{ (row.config.columns || []).length }} 列
+                    <template v-if="row.config.title"> · 标题「{{ row.config.title }}」</template>
+                    <template v-if="row.config.footer"> · 含页脚</template>
+                  </template>
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="140" align="right">
+            <el-table-column label="操作" width="180" align="right">
               <template #default="{ row }">
                 <el-button link type="primary" size="small" @click="openTemplate(row)">编辑</el-button>
+                <el-button
+                  v-if="row.config.layout === 'grid'"
+                  link
+                  size="small"
+                  @click="previewSavedTemplate(row)"
+                >预览</el-button>
                 <el-button link type="danger" size="small" @click="removeTemplate(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
         </div>
 
-        <el-dialog v-model="tmplDlg" :title="editingTemplate ? '编辑导出模板' : '新建导出模板'" width="640px">
+        <el-dialog
+          v-model="tmplDlg"
+          :title="editingTemplate ? '编辑导出模板' : '新建导出模板'"
+          :width="tmplForm.layout === 'grid' ? '1060px' : '640px'"
+          top="6vh"
+        >
           <el-form label-position="top">
             <div class="form-grid">
               <el-form-item label="模板名称" required>
@@ -199,13 +216,23 @@
                 </el-select>
               </el-form-item>
             </div>
+            <el-form-item label="模板类型">
+              <el-radio-group v-model="tmplForm.layout">
+                <el-radio-button value="table">表格（CSV）</el-radio-button>
+                <el-radio-button value="grid">版式（打印 / PDF）</el-radio-button>
+              </el-radio-group>
+              <span class="tiny muted" style="margin-left: 12px">
+                版式模式可以在格子里自由排版，导出为可直接打印的 HTML
+              </span>
+            </el-form-item>
+
             <div class="form-grid">
               <el-form-item label="标题行（可选）"><el-input v-model="tmplForm.title" placeholder="客户名单" /></el-form-item>
               <el-form-item label="文件名（可选）"><el-input v-model="tmplForm.fileName" placeholder="客户外发名单" /></el-form-item>
             </div>
             <el-form-item label="副标题（可选）"><el-input v-model="tmplForm.subtitle" placeholder="仅用于对外沟通" /></el-form-item>
             <el-form-item label="页脚（可选）"><el-input v-model="tmplForm.footer" placeholder="本表由系统自动生成" /></el-form-item>
-            <el-form-item label="导出列（勾选并调整顺序）">
+            <el-form-item v-if="tmplForm.layout === 'table'" label="导出列（勾选并调整顺序）">
               <div style="width: 100%">
                 <div v-for="(c, i) in tmplForm.columns" :key="c.field" class="tmpl-col">
                   <el-checkbox v-model="c.checked" />
@@ -219,10 +246,118 @@
                 <div v-if="!tmplForm.columns.length" class="tiny muted">请先选择数据表</div>
               </div>
             </el-form-item>
+            <el-form-item v-if="tmplForm.layout === 'grid'" label="版式设计">
+              <div class="grid-editor">
+                <div class="grid-main">
+                  <div class="row" style="gap: 10px; align-items: center; margin-bottom: 8px">
+                    <span class="tiny muted">列数</span>
+                    <el-input-number v-model="tmplForm.grid.cols" :min="1" :max="8" size="small" @change="normalizeGrid" />
+                    <span class="tiny muted">数据行会按记录重复，单元格里写 <code class="mono">{{ fieldTokenHint }}</code> 取值</span>
+                  </div>
+
+                  <div class="grid-rows">
+                    <div v-for="(r, i) in tmplForm.grid.rows" :key="i" class="grid-row">
+                      <el-select v-model="r.type" size="small" style="width: 96px" @change="onGridRowType(r)">
+                        <el-option label="标题行" value="title" />
+                        <el-option label="表头行" value="header" />
+                        <el-option label="数据行" value="data" />
+                        <el-option label="页脚行" value="footer" />
+                      </el-select>
+
+                      <el-input
+                        v-if="r.type === 'title' || r.type === 'footer'"
+                        v-model="r.cells[0]"
+                        size="small"
+                        class="grow"
+                        :placeholder="r.type === 'title' ? '大标题，例如 供货合同' : '页脚，例如 打印人：{{created_by}}'"
+                        @focus="focusCell(i, 0)"
+                      />
+                      <template v-else>
+                        <el-input
+                          v-for="ci in tmplForm.grid.cols"
+                          :key="ci"
+                          v-model="r.cells[ci - 1]"
+                          size="small"
+                          class="grow"
+                          :placeholder="r.type === 'header' ? '表头文字' : '{{字段}}'"
+                          @focus="focusCell(i, ci - 1)"
+                        />
+                      </template>
+
+                      <div class="grid-ops">
+                        <el-button link :disabled="i === 0" @click="moveGridRow(i, -1)"><el-icon><Top /></el-icon></el-button>
+                        <el-button link :disabled="i === tmplForm.grid.rows.length - 1" @click="moveGridRow(i, 1)">
+                          <el-icon><Bottom /></el-icon>
+                        </el-button>
+                        <el-button link type="danger" @click="tmplForm.grid.rows.splice(i, 1)"><el-icon><Delete /></el-icon></el-button>
+                      </div>
+                    </div>
+                    <div v-if="!tmplForm.grid.rows.length" class="tiny muted">还没有行，先加「表头行」和「数据行」，或点「按字段自动填充」</div>
+                  </div>
+
+                  <div class="row" style="gap: 8px; margin-top: 10px; flex-wrap: wrap">
+                    <el-button size="small" @click="addGridRow('header')">+ 表头行</el-button>
+                    <el-button size="small" type="primary" plain @click="addGridRow('data')">+ 数据行</el-button>
+                    <el-button size="small" @click="addGridRow('title')">+ 标题行</el-button>
+                    <el-button size="small" @click="addGridRow('footer')">+ 页脚行</el-button>
+                    <el-button size="small" text @click="fillGridAuto">按字段自动填充</el-button>
+                  </div>
+                </div>
+
+                <div class="grid-side">
+                  <div class="side-title">
+                    字段列表 <span class="tiny muted">点击插入</span>
+                  </div>
+                  <el-collapse v-model="openGroups">
+                    <el-collapse-item title="基础字段" name="__base">
+                      <div
+                        v-for="f in gridBaseFields"
+                        :key="f.name"
+                        class="field-chip"
+                        @click="insertToken(f.name)"
+                      >
+                        <span>{{ f.title }}</span>
+                        <span class="mono">{{ f.name }}</span>
+                      </div>
+                      <div v-if="!gridBaseFields.length" class="tiny muted">请先选择数据表</div>
+                    </el-collapse-item>
+                    <el-collapse-item
+                      v-for="rf in gridRelationFields"
+                      :key="rf.name"
+                      :title="`关联：${rf.title}`"
+                      :name="rf.name"
+                    >
+                      <div class="field-chip" @click="insertToken(rf.name)">
+                        <span>对端名称</span><span class="mono">{{ rf.name }}</span>
+                      </div>
+                      <div
+                        v-for="cf in gridChildFields[rf.name] || []"
+                        :key="cf.name"
+                        class="field-chip"
+                        @click="insertToken(`${rf.name}.${cf.name}`)"
+                      >
+                        <span>{{ cf.title }}</span>
+                        <span class="mono">{{ rf.name }}.{{ cf.name }}</span>
+                      </div>
+                    </el-collapse-item>
+                  </el-collapse>
+                  <el-button size="small" style="width: 100%; margin-top: 12px" @click="previewTemplate">
+                    <el-icon style="margin-right: 4px"><View /></el-icon>预览效果
+                  </el-button>
+                </div>
+              </div>
+            </el-form-item>
           </el-form>
           <template #footer>
             <el-button @click="tmplDlg = false">取消</el-button>
             <el-button type="primary" @click="saveTemplate">保存</el-button>
+          </template>
+        </el-dialog>
+
+        <el-dialog v-model="previewDlg" title="模板预览（前 5 条记录）" width="940px" top="5vh">
+          <iframe :srcdoc="previewHtml" class="preview-frame" />
+          <template #footer>
+            <el-button @click="previewDlg = false">关闭</el-button>
           </template>
         </el-dialog>
       </el-tab-pane>
@@ -549,7 +684,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, inject } from 'vue'
+import { ref, reactive, computed, onMounted, inject } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api.js'
 import FileUploader from '../components/FileUploader.vue'
@@ -657,7 +792,143 @@ const collections = ref([])
 const templates = ref([])
 const tmplDlg = ref(false)
 const editingTemplate = ref(null)
-const tmplForm = reactive({ name: '', collection_name: '', title: '', subtitle: '', footer: '', fileName: '', columns: [] })
+const blankGrid = () => ({ cols: 4, rows: [] })
+const tmplForm = reactive({
+  name: '',
+  collection_name: '',
+  title: '',
+  subtitle: '',
+  footer: '',
+  fileName: '',
+  layout: 'table',
+  columns: [],
+  grid: blankGrid()
+})
+
+/* 版式编辑器 */
+const fieldTokenHint = '{{字段}}'
+const tmplFields = ref([])
+const gridChildFields = ref({})
+const openGroups = ref(['__base'])
+const focusedCell = ref(null)
+const previewDlg = ref(false)
+const previewHtml = ref('')
+
+const gridBaseFields = computed(() => tmplFields.value.filter((f) => f.type !== 'relation'))
+const gridRelationFields = computed(() => tmplFields.value.filter((f) => f.type === 'relation' && f.relation_target))
+
+function focusCell(i, ci) {
+  focusedCell.value = { i, ci }
+}
+
+/** 把 {{字段}} 插到当前光标所在单元格 */
+function insertToken(token) {
+  const rows = tmplForm.grid.rows
+  let cell = focusedCell.value
+  if (!cell || !rows[cell.i]) {
+    const idx = rows.map((r) => r.type).lastIndexOf('data')
+    const i = idx >= 0 ? idx : Math.max(rows.length - 1, 0)
+    if (!rows[i]) return ElMessage.warning('请先添加一行')
+    cell = { i, ci: 0 }
+  }
+  const row = rows[cell.i]
+  const ci = row.type === 'title' || row.type === 'footer' ? 0 : Math.min(cell.ci, tmplForm.grid.cols - 1)
+  const cur = row.cells[ci] || ''
+  const token2 = `{{${token}}}`
+  row.cells[ci] = cur && !cur.endsWith(' ') ? `${cur} ${token2}` : `${cur}${token2}`
+}
+
+function cellCountOf(type) {
+  return type === 'title' || type === 'footer' ? 1 : tmplForm.grid.cols
+}
+
+function normalizeRow(row) {
+  const n = cellCountOf(row.type)
+  const cells = Array.isArray(row.cells) ? row.cells.slice(0, n) : []
+  while (cells.length < n) cells.push('')
+  row.cells = cells
+}
+
+function normalizeGrid() {
+  for (const r of tmplForm.grid.rows) normalizeRow(r)
+}
+
+function onGridRowType(r) {
+  normalizeRow(r)
+}
+
+function addGridRow(type) {
+  const row = { type, cells: [] }
+  normalizeRow(row)
+  tmplForm.grid.rows.push(row)
+}
+
+function moveGridRow(i, dir) {
+  const j = i + dir
+  const arr = tmplForm.grid.rows
+  if (j < 0 || j >= arr.length) return
+  ;[arr[i], arr[j]] = [arr[j], arr[i]]
+}
+
+function fillGridAuto() {
+  const fields = tmplFields.value.filter((f) => !['file', 'image', 'json'].includes(f.type)).slice(0, 8)
+  if (!fields.length) return ElMessage.warning('请先选择数据表')
+  tmplForm.grid.cols = Math.min(fields.length, 6)
+  const picked = fields.slice(0, tmplForm.grid.cols)
+  const header = { type: 'header', cells: picked.map((f) => f.title) }
+  const data = { type: 'data', cells: picked.map((f) => `{{${f.name}}}`) }
+  const keep = tmplForm.grid.rows.filter((r) => r.type === 'title' || r.type === 'footer')
+  tmplForm.grid.rows = [...keep.filter((r) => r.type === 'title'), header, data, ...keep.filter((r) => r.type === 'footer')]
+  ElMessage.success(`已按前 ${picked.length} 个字段生成`)
+}
+
+function buildTemplateConfig() {
+  const base = {
+    layout: tmplForm.layout,
+    title: tmplForm.title,
+    subtitle: tmplForm.subtitle,
+    footer: tmplForm.footer,
+    fileName: tmplForm.fileName,
+    columns: tmplForm.columns.filter((c) => c.checked).map((c) => ({ field: c.field, title: c.header || c.title }))
+  }
+  if (tmplForm.layout === 'grid') {
+    base.grid = { cols: tmplForm.grid.cols, rows: tmplForm.grid.rows.map((r) => ({ type: r.type, cells: [...r.cells] })) }
+  }
+  return base
+}
+
+async function previewTemplate() {
+  if (!tmplForm.collection_name) return ElMessage.warning('请先选择数据表')
+  try {
+    const res = await api.previewTemplate({ collection_name: tmplForm.collection_name, config: buildTemplateConfig(), limit: 5 })
+    previewHtml.value = res.html
+    previewDlg.value = true
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function previewSavedTemplate(row) {
+  try {
+    const res = await api.previewTemplateById(row.id)
+    previewHtml.value = res.html
+    previewDlg.value = true
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function loadTmplFields(name) {
+  tmplFields.value = name ? await api.fields(name) : []
+  gridChildFields.value = {}
+  for (const f of tmplFields.value.filter((x) => x.type === 'relation' && x.relation_target)) {
+    try {
+      gridChildFields.value[f.name] = await api.fields(f.relation_target)
+    } catch {
+      gridChildFields.value[f.name] = []
+    }
+  }
+}
 
 async function loadTemplates() {
   templates.value = await api.templates()
@@ -665,7 +936,20 @@ async function loadTemplates() {
 
 async function openTemplate(row) {
   editingTemplate.value = row
-  Object.assign(tmplForm, { name: '', collection_name: '', title: '', subtitle: '', footer: '', fileName: '', columns: [] })
+  Object.assign(tmplForm, {
+    name: '',
+    collection_name: '',
+    title: '',
+    subtitle: '',
+    footer: '',
+    fileName: '',
+    layout: 'table',
+    columns: [],
+    grid: blankGrid()
+  })
+  focusedCell.value = null
+  tmplFields.value = []
+  gridChildFields.value = {}
   if (row) {
     Object.assign(tmplForm, {
       name: row.name,
@@ -674,8 +958,13 @@ async function openTemplate(row) {
       subtitle: row.config.subtitle || '',
       footer: row.config.footer || '',
       fileName: row.config.fileName || '',
+      layout: row.config.layout === 'grid' ? 'grid' : 'table',
+      grid: row.config.grid?.rows?.length
+        ? { cols: row.config.grid.cols || 4, rows: row.config.grid.rows.map((r) => ({ type: r.type, cells: [...(r.cells || [])] })) }
+        : blankGrid(),
       columns: []
     })
+    await loadTmplFields(row.collection_name)
     const fields = await api.fields(row.collection_name)
     const picked = row.config.columns || []
     tmplForm.columns = fields.map((f) => {
@@ -689,6 +978,16 @@ async function openTemplate(row) {
 async function onTmplCollection(name) {
   const fields = await api.fields(name)
   tmplForm.columns = fields.map((f) => ({ field: f.name, title: f.title, header: f.title, checked: true }))
+  await loadTmplFields(name)
+  if (!tmplForm.grid.rows.length) {
+    tmplForm.grid.cols = 4
+    tmplForm.grid.rows = [
+      { type: 'title', cells: [tmplForm.title || ''] },
+      { type: 'header', cells: ['', '', '', ''] },
+      { type: 'data', cells: ['', '', '', ''] },
+      { type: 'footer', cells: ['打印人：{{created_by}}'] }
+    ]
+  }
 }
 
 function moveTmplCol(i, dir) {
@@ -700,13 +999,10 @@ function moveTmplCol(i, dir) {
 
 async function saveTemplate() {
   if (!tmplForm.name || !tmplForm.collection_name) return ElMessage.warning('请填写模板名称并选择数据表')
-  const config = {
-    title: tmplForm.title,
-    subtitle: tmplForm.subtitle,
-    footer: tmplForm.footer,
-    fileName: tmplForm.fileName,
-    columns: tmplForm.columns.filter((c) => c.checked).map((c) => ({ field: c.field, title: c.header || c.title }))
+  if (tmplForm.layout === 'grid' && !tmplForm.grid.rows.some((r) => r.type === 'data')) {
+    return ElMessage.warning('版式模板至少要有一行「数据行」，否则导出只有表头')
   }
+  const config = buildTemplateConfig()
   try {
     if (editingTemplate.value) await api.updateTemplate(editingTemplate.value.id, { name: tmplForm.name, collection_name: tmplForm.collection_name, config })
     else await api.createTemplate({ name: tmplForm.name, collection_name: tmplForm.collection_name, config })
@@ -971,6 +1267,30 @@ onMounted(async () => {
 .tmpl-col { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); }
 .update-box { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
 .commit-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.grid-editor { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 14px; width: 100%; }
+.grid-main { min-width: 0; }
+.grid-rows { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow: auto; padding-right: 2px; }
+.grid-row { display: flex; align-items: center; gap: 6px; }
+.grid-row .el-input { min-width: 70px; }
+.grid-ops { display: flex; gap: 2px; flex: 0 0 auto; }
+.grid-side {
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel-2);
+  max-height: 420px; display: flex; flex-direction: column;
+}
+.grid-side :deep(.el-collapse) { border: none; background: transparent; }
+.grid-side :deep(.el-collapse-item__header),
+.grid-side :deep(.el-collapse-item__wrap) { background: transparent; border-color: var(--line); }
+.side-title { font-size: 12.5px; font-weight: 600; margin-bottom: 8px; display: flex; justify-content: space-between; }
+.field-chip {
+  display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 7px;
+  font-size: 12px; cursor: pointer; color: var(--text-2);
+}
+.field-chip:hover { background: var(--primary-soft); color: var(--primary); }
+.field-chip .mono { font-size: 10.5px; color: var(--text-3); }
+.field-chip:hover .mono { color: var(--primary); }
+.preview-frame {
+  width: 100%; height: 620px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
+}
 .server-urls { margin-top: 6px; padding: 12px; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--panel-2); }
 .server-url { display: block; font-size: 12.5px; color: var(--primary); text-decoration: none; padding: 3px 0; }
 .server-url:hover { text-decoration: underline; }

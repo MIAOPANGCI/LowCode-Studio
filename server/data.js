@@ -389,7 +389,8 @@ export async function deleteRecords(collectionName, ids, options = {}) {
 
 /* --------------------------------- 导出 --------------------------------- */
 
-export async function exportRows(collectionName, query = {}, template = null) {
+/** 按查询条件取一批已序列化的记录（导出、打印模板、预览共用） */
+export async function fetchRows(collectionName, query = {}, limit = 5000) {
   const fields = getFields(collectionName)
   const drv = await driverOf(collectionName)
   const { where, params } = await buildWhere(collectionName, query.filter, query.q, drv)
@@ -400,11 +401,19 @@ export async function exportRows(collectionName, query = {}, template = null) {
   const rows = (
     await drv.query(
       `SELECT * FROM ${drv.quote(tableOf(collectionName))} ${where} ORDER BY ${order}${
-        drv.dialect === 'oracle' ? ' FETCH FIRST 5000 ROWS ONLY' : ' LIMIT 5000'
+        drv.dialect === 'oracle'
+          ? ` FETCH FIRST ${Number(limit) || 5000} ROWS ONLY`
+          : ` LIMIT ${Number(limit) || 5000}`
       }`,
       params
     )
   ).map((r) => serializeRow(fields, normalizeRow(r)))
+  return rows
+}
+
+export async function exportRows(collectionName, query = {}, template = null) {
+  const fields = getFields(collectionName)
+  const rows = await fetchRows(collectionName, query)
 
   const tmpl = template?.config || {}
   const colSpecs =
@@ -439,7 +448,7 @@ export async function exportRows(collectionName, query = {}, template = null) {
   return '\uFEFF' + lines.map((l) => l.map(esc).join(',')).join('\r\n')
 }
 
-function formatCell(f, v) {
+export function formatCell(f, v) {
   if (v === null || v === undefined || v === '') return ''
   if (Array.isArray(v)) {
     if (['select', 'multiselect'].includes(f.type)) {

@@ -37,8 +37,10 @@ import {
   updateRecord,
   deleteRecords,
   exportRows,
+  fetchRows,
   runAction
 } from './data.js'
+import { renderTemplateHTML } from './template.js'
 import {
   authenticate,
   authRequired,
@@ -895,8 +897,15 @@ app.get('/api/data/:name/export', wrap(async (req, res) => {
     const t = get('SELECT * FROM sys_export_template WHERE id = ?', [req.query.templateId])
     template = t ? { ...t, config: parseJSON(t.config, {}) } : null
   }
-  const csv = await exportRows(col.name, req.query, template)
   const fileName = template?.config?.fileName || `${col.name}-${Date.now()}`
+  if (template?.config?.layout === 'grid') {
+    const rows = await fetchRows(col.name, req.query, 2000)
+    const html = await renderTemplateHTML(template, col.name, rows)
+    res.setHeader('Content-Type', 'text/html; charset=utf-8')
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileName)}.html"`)
+    return res.send(html)
+  }
+  const csv = await exportRows(col.name, req.query, template)
   res.setHeader('Content-Type', 'text/csv; charset=utf-8')
   res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileName)}.csv"`)
   res.send(csv)
@@ -1008,6 +1017,28 @@ app.put('/api/templates/:id', requireDesign, wrap((req) => {
     t.id
   ])
   return { ok: true }
+}))
+
+app.post('/api/templates/preview', wrap(async (req) => {
+  const { collection_name, config, limit } = req.body || {}
+  assert(getCollection(collection_name), '数据表不存在', 404)
+  assertCollectionVisible(req.user, collection_name)
+  assert(canExport(req.user), '当前角色无权预览导出内容', 403)
+  const rows = await fetchRows(collection_name, {}, Math.min(Number(limit) || 5, 50))
+  const html = await renderTemplateHTML({ name: config?.title || '预览', config: config || {} }, collection_name, rows)
+  return { html }
+}))
+
+app.get('/api/templates/:id/preview', wrap(async (req) => {
+  const t = get('SELECT * FROM sys_export_template WHERE id = ?', [req.params.id])
+  assert(t, '模板不存在', 404)
+  const cfg = parseJSON(t.config, {})
+  assert(cfg.layout === 'grid', '只有版式模板支持打印预览')
+  assert(canExport(req.user), '当前角色无权预览导出内容', 403)
+  assertCollectionVisible(req.user, t.collection_name)
+  const rows = await fetchRows(t.collection_name, {}, Math.min(Number(req.query.limit) || 5, 50))
+  const html = await renderTemplateHTML({ ...t, config: cfg }, t.collection_name, rows)
+  return { html }
 }))
 
 app.delete('/api/templates/:id', requireDesign, wrap((req) => {

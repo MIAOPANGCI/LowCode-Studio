@@ -89,7 +89,7 @@
           </div>
           <div v-for="(c, i) in form.condition.conditions" :key="i" class="row" style="gap: 6px; margin-bottom: 8px">
             <el-select
-              :model-value="c.collection ? 'related' : 'self'"
+              :model-value="c.collection || c.viaMode ? 'related' : 'self'"
               size="small"
               style="width: 86px"
               @update:model-value="(m) => setCondSource(c, m)"
@@ -267,6 +267,9 @@
                   :value="f.name"
                 />
               </el-select>
+              <span v-if="!relationFields.length" class="tiny" style="color: var(--el-color-warning)">
+                当前表没有关联字段
+              </span>
               <el-select v-model="a.collection" size="small" placeholder="目标表" style="width: 170px" @change="loadRelated">
                 <el-option v-for="c in collections" :key="c.name" :label="c.title" :value="c.name" />
               </el-select>
@@ -430,7 +433,17 @@ async function openEditor(f) {
       event: f.event,
       schedule_minutes: f.schedule_minutes || 60,
       enabled: f.enabled,
-      condition: { logic: f.condition?.logic || 'and', conditions: (f.condition?.conditions || []).map((c) => ({ ...c })) },
+      condition: {
+        logic: f.condition?.logic || 'and',
+        conditions: (f.condition?.conditions || []).map((c) => {
+          const next = { ...c }
+          if (!next.collection) {
+            delete next.via
+            delete next.viaMode
+          }
+          return next
+        })
+      },
       actions: (f.actions || []).map((a) => ({ ...a }))
     })
   } else {
@@ -472,6 +485,12 @@ function setCondSource(c, mode) {
     c.viaMode = false
     c.field = ''
   } else {
+    if (!relationFields.value.length) {
+      ElMessage.warning(
+        `「${collectionTitle(form.collection_name)}」还没有关联字段，先把某个字段类型设为「关联记录」，才能按关联表判断`
+      )
+      return
+    }
     c.viaMode = true
     c.collection = ''
     c.via = ''
@@ -531,6 +550,14 @@ async function save() {
   saving.value = true
   try {
     const payload = JSON.parse(JSON.stringify(form))
+    // 本表条件不保留 via / viaMode，避免刷新后又冒出「经哪个关联字段」
+    payload.condition.conditions = (payload.condition.conditions || []).map((c) => {
+      if (!c.collection) {
+        delete c.via
+        delete c.viaMode
+      }
+      return c
+    })
     if (editing.value) await api.updateFlow(editing.value.id, payload)
     else await api.createFlow(payload)
     ElMessage.success('流程已保存')
