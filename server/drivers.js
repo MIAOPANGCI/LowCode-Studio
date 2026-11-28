@@ -64,6 +64,7 @@ export function columnType(dialect, type) {
   if (type === 'json') return map.json
   if (type === 'number' || type === 'money' || type === 'percent') return map.number
   if (type === 'integer' || type === 'boolean' || type === 'rating') return map.integer
+  if (type === 'progress' || type === 'duration') return map.integer
   return map.string
 }
 

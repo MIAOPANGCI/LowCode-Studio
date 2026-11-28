@@ -24,7 +24,11 @@
         </el-form-item>
       </div>
 
-      <el-form-item label="字段类型" required>
+      <el-form-item required>
+        <template #label>
+          <span>字段类型</span>
+          <span class="tiny muted" style="margin-left: 6px">共 {{ TYPE_GROUPS.reduce((n, g) => n + g.items.length, 0) }} 种</span>
+        </template>
         <div class="type-groups">
           <div v-for="g in TYPE_GROUPS" :key="g.name" class="type-group">
             <div class="type-group-name">{{ g.name }}</div>
@@ -149,6 +153,20 @@
         </el-form-item>
       </div>
 
+      <template v-if="form.type === 'auto_number'">
+        <div class="type-help" style="margin-bottom: 12px">
+          <div class="th-title"><el-icon><Ticket /></el-icon>自动编号规则</div>
+          <div class="th-desc">
+            新增记录时自动生成 <code class="mono">前缀-日期-序号</code>，例如 <code class="mono">HT-20261128-0001</code>。
+            编号由平台写入，表单里不可修改，列表可以显示与搜索。
+          </div>
+        </div>
+        <el-form-item label="编号前缀">
+          <el-input v-model="numberCfg.prefix" placeholder="例如 HT、CG、NO" style="width: 220px" maxlength="12" />
+          <span class="tiny muted" style="margin-left: 10px">建议 2-4 个大写字母，同一天内自动递增</span>
+        </el-form-item>
+      </template>
+
       <div v-if="!isAuto" class="row" style="gap: 24px; margin: 4px 0 18px">
         <el-checkbox v-model="form.required">必填字段</el-checkbox>
         <el-checkbox v-model="form.unique_flag" :disabled="['image', 'file', 'json', 'text'].includes(form.type)">
@@ -210,6 +228,7 @@ const blank = () => ({
 const form = reactive(blank())
 const rulesForm = ref({ list: [], visibleWhen: '', requiredWhen: '', disabledWhen: '', computed: '' })
 const lookup = reactive({ source: '', matchLocal: '', matchTarget: 'id', sourceField: '' })
+const numberCfg = reactive({ prefix: 'NO' })
 const sourceFields = ref([])
 
 const isEdit = computed(() => !!props.field?.id)
@@ -224,6 +243,8 @@ watch(
   (v) => {
     if (!v) return
     Object.assign(form, blank())
+    numberCfg.prefix = 'NO'
+    Object.assign(lookup, { source: '', matchLocal: '', matchTarget: 'id', sourceField: '' })
     const f = props.field
     if (f) {
       Object.assign(form, {
@@ -238,6 +259,7 @@ watch(
         relation_target: f.relation_target || '',
         relation_multiple: !!f.relation_multiple
       })
+      if (f.type === 'auto_number' && f.config?.prefix) numberCfg.prefix = f.config.prefix
       if (f.type === 'lookup') {
         const cfg = f.config || {}
         Object.assign(lookup, {
@@ -307,6 +329,9 @@ async function save() {
   for (const k of ['visibleWhen', 'requiredWhen', 'disabledWhen', 'computed']) {
     if (r[k] && r[k].trim()) rules[k] = r[k].trim()
   }
+  if (form.type === 'auto_number') {
+    form.config = { prefix: (numberCfg.prefix || 'NO').trim().toUpperCase() }
+  }
   if (form.type === 'lookup') {
     if (!lookup.source || !lookup.matchLocal || !lookup.matchTarget || !lookup.sourceField) {
       return ElMessage.warning('请把自动取值的来源表、匹配字段与取值字段都配上')
@@ -336,7 +361,7 @@ async function save() {
 <style scoped>
 .type-groups {
   width: 100%;
-  max-height: 260px;
+  max-height: 360px;
   overflow-y: auto;
   padding-right: 4px;
 }

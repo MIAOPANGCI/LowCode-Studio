@@ -171,6 +171,69 @@ export const TYPES = [
     example: '13805741234'
   },
   {
+    value: 'richtext',
+    label: '富文本',
+    icon: 'Reading',
+    group: '基础',
+    usage: '需要排版的长内容：公告、方案、处理说明',
+    detail: '存 HTML 片段，表单里用多行编辑器；列表里自动去掉标签显示纯文本摘要，适合写带换行和加粗的内容。',
+    example: '<p>处理结果：<b>已通过</b></p>'
+  },
+  {
+    value: 'progress',
+    label: '进度',
+    icon: 'TrendCharts',
+    group: '数值',
+    usage: '完成度、任务进度、生产达成率',
+    detail: '存 0-100 的整数，表单用滑块，列表显示进度条，超出范围会被校正或拒绝保存。',
+    example: '65%'
+  },
+  {
+    value: 'duration',
+    label: '时长',
+    icon: 'Timer',
+    group: '数值',
+    usage: '工时、通话时长、处理耗时',
+    detail: '统一存「秒」，输入时按秒填，列表自动显示成 1h30m / 45s，便于统计与排序。',
+    example: '5400 → 1h30m'
+  },
+  {
+    value: 'user',
+    label: '成员',
+    icon: 'UserFilled',
+    group: '关系',
+    usage: '负责人、处理人、跟进人（单个）',
+    detail: '下拉选择系统里的启用账号，存用户名；列表显示姓名。与「创建人」不同，这个是手工指定的。',
+    example: '负责人：赵敏'
+  },
+  {
+    value: 'users',
+    label: '成员（多选）',
+    icon: 'Avatar',
+    group: '关系',
+    usage: '协作人、参与人、抄送人',
+    detail: '可多选账号，存用户名数组，列表用标签展示。',
+    example: '协作：赵敏、孙楠'
+  },
+  {
+    value: 'location',
+    label: '地理位置',
+    icon: 'Location',
+    group: '关系',
+    usage: '安装地址、仓库位置、客户所在地',
+    detail: '存文本地址，也可以按「经度,纬度」格式填写；列表直接显示，便于复制到地图。',
+    example: '宁波市鄞州区… 或 121.55,29.87'
+  },
+  {
+    value: 'auto_number',
+    label: '自动编号',
+    icon: 'Ticket',
+    group: '系统自动',
+    usage: '合同号、工单号、批次号等业务单号',
+    detail: '新增时自动生成「前缀-日期-序号」，例如 HT-20261128-0001；前缀可配，同一天内递增，不可手填。',
+    example: 'HT-20261128-0007'
+  },
+  {
     value: 'lookup',
     label: '自动取值',
     icon: 'MagicStick',
@@ -186,7 +249,8 @@ export const TYPES = [
     group: '系统自动',
     usage: '记录创建的时刻',
     detail: '平台在新增时自动写入，只读不可编辑；列表可排序，适合做“按创建时间倒序”。',
-    example: '2026-11-28 00:41:00'
+    example: '2026-11-28 00:41:00',
+    auto: true
   },
   {
     value: 'updated_at',
@@ -195,7 +259,8 @@ export const TYPES = [
     group: '系统自动',
     usage: '最后一次修改的时刻',
     detail: '每次保存自动刷新，只读；可用于判断“多久没更新”。',
-    example: '2026-11-28 01:05:12'
+    example: '2026-11-28 01:05:12',
+    auto: true
   },
   {
     value: 'created_by',
@@ -204,7 +269,8 @@ export const TYPES = [
     group: '系统自动',
     usage: '谁创建的这条记录',
     detail: '记录当前登录用户的姓名，只读；用于责任追溯。',
-    example: '系统管理员'
+    example: '系统管理员',
+    auto: true
   },
   {
     value: 'updated_by',
@@ -213,7 +279,8 @@ export const TYPES = [
     group: '系统自动',
     usage: '最后一个修改的人',
     detail: '每次保存更新为当前操作人，只读；配合更新时间看改动轨迹。',
-    example: '业务编辑'
+    example: '业务编辑',
+    auto: true
   },
   {
     value: 'json',

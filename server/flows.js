@@ -313,5 +313,14 @@ export function startScheduler() {
 
 /* 供条件编辑器展示可用字段 */
 export function flowFields(collection) {
-  return getFields(collection).map((f) => ({ name: f.name, title: f.title, type: f.type, options: f.options }))
+  return getFields(collection).map((f) => ({
+    name: f.name,
+    title: f.title,
+    type: f.type,
+    options: f.options,
+    /* 关联字段要带上目标表，否则前端「经哪个关联字段」下拉是空的 */
+    relation_target: f.relation_target || '',
+    relation_multiple: !!f.relation_multiple,
+    config: typeof f.config === 'string' ? undefined : f.config
+  }))
 }

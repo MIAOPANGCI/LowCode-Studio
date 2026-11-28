@@ -50,7 +50,7 @@ export async function ensureSeed() {
         loginSubtitle: '元数据驱动低代码平台',
         loginHeroTitle: '配置出业务系统\n不用等排期',
         loginHeroDesc: '数据建模 · 页面编排 · 联动规则 · 自动化流程 · 三级权限 · 多数据源',
-        loginPoints: ['20+ 种字段类型，含自动字段与自动取值', '可视化联动规则，不用写表达式', '跨表自动化与只读分享链接'],
+        loginPoints: ['32 种字段类型，含成员、进度与自动编号', '可视化联动规则，不用写表达式', '跨表自动化与只读分享链接'],
         loginBg: '',
         loginGlow: true,
         loginGlowColor: '#3b6cf6',
@@ -131,6 +131,7 @@ export async function ensureSeed() {
     'default'
   ])
   const contractFields = [
+    S('code', '合同编号', 'auto_number', { config: { prefix: 'HT' } }),
     S('title', '合同名称', 'string', { required: true }),
     S('customer_id', '客户', 'relation', { relation_target: 'customer', required: true }),
     S('amount', '合同金额', 'money'),
@@ -144,7 +145,9 @@ export async function ensureSeed() {
       ]
     }),
     S('sign_date', '签订日期', 'date'),
+    S('progress', '履约进度', 'progress'),
     S('owner', '负责人', 'string'),
+    S('members', '协作成员', 'users'),
     S('attachments', '合同附件', 'file'),
     S('remark', '备注', 'text'),
     S('customer_level', '客户等级（自动）', 'lookup', {
@@ -231,7 +234,7 @@ return { affected: ids.length };`
     '合同台账',
     'contract',
     JSON.stringify({
-      columns: ['title', 'customer_id', 'customer_level', 'amount', 'status', 'sign_date', 'owner', 'created_by'],
+      columns: ['code', 'title', 'customer_id', 'amount', 'status', 'progress', 'members', 'owner'],
       pageSize: 10,
       orderBy: 'id',
       orderDir: 'desc',
@@ -256,10 +259,10 @@ return { affected: ids.length };`
 
   const ids = all('SELECT id, name FROM t_customer').reduce((m, r) => ({ ...m, [r.name]: r.id }), {})
   const contracts = [
-    { title: '2026 年注塑件供货合同', customer_id: ids['宁波精成车业'], amount: 980000, status: 'running', sign_date: '2026-01-15', owner: '赵敏' },
-    { title: '电气外壳年度框架', customer_id: ids['苏州安瑞电气'], amount: 620000, status: 'running', sign_date: '2026-02-01', owner: '赵敏' },
-    { title: '冰箱面板配套合同', customer_id: ids['合肥美菱配套'], amount: 260000, status: 'draft', sign_date: '', owner: '孙楠' },
-    { title: '精密结构件试产协议', customer_id: ids['常州新程精密'], amount: 120000, status: 'done', sign_date: '2025-08-09', owner: '孙楠' }
+    { title: '2026 年注塑件供货合同', customer_id: ids['宁波精成车业'], amount: 980000, status: 'running', progress: 62, sign_date: '2026-01-15', owner: '赵敏', members: ['admin', 'manager'] },
+    { title: '电气外壳年度框架', customer_id: ids['苏州安瑞电气'], amount: 620000, status: 'running', progress: 35, sign_date: '2026-02-01', owner: '赵敏', members: ['manager'] },
+    { title: '冰箱面板配套合同', customer_id: ids['合肥美菱配套'], amount: 260000, status: 'draft', progress: 0, sign_date: '', owner: '孙楠', members: [] },
+    { title: '精密结构件试产协议', customer_id: ids['常州新程精密'], amount: 120000, status: 'done', progress: 100, sign_date: '2025-08-09', owner: '孙楠', members: ['admin'] }
   ]
   for (const c of contracts) await insertRecord('contract', c, { silent: true, actor: '系统初始化' })
 

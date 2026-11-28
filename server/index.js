@@ -176,7 +176,7 @@ const DEFAULT_SETTINGS = {
   /* 登录页左侧区 */
   loginHeroTitle: '配置出业务系统\n不用等排期',
   loginHeroDesc: '数据建模 · 页面编排 · 联动规则 · 自动化流程 · 三级权限 · 多数据源',
-  loginPoints: ['20 种字段类型，含图片、附件与自动字段', '可视化联动规则，不用写表达式', '支持跨表自动化与只读分享链接'],
+  loginPoints: ['32 种字段类型，含成员、进度与自动编号', '可视化联动规则，不用写表达式', '支持跨表自动化与只读分享链接'],
   loginBg: '',
   loginGlow: true,
   loginGlowColor: '#3b6cf6',
@@ -467,6 +467,15 @@ app.get('/setup', (req, res) => {
 app.use('/api', authRequired)
 // 注意：挂在 app 上而不是 '/api' 上，否则 req.path 会被去掉挂载前缀，判断不到 /api
 app.use(operationLogger)
+
+/* 成员字段的可选项：所有启用账号（任何登录用户都可读，只给 username/姓名） */
+app.get('/api/options/users', wrap(() =>
+  all("SELECT username, name, role FROM sys_user WHERE status = 1 ORDER BY id").map((u) => ({
+    value: u.username,
+    label: u.name || u.username,
+    role: u.role
+  }))
+))
 
 /* -------------------------------- 操作日志 -------------------------------- */
 app.get('/api/logs/operations', requireAdmin, wrap((req) =>

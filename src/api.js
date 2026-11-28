@@ -147,6 +147,9 @@ export const api = {
   checkUpdate: () => request('/api/system/check-update'),
   applyUpdate: () => request('/api/system/update', { method: 'POST' }),
 
+  /* 成员选项 */
+  userOptions: () => request('/api/options/users'),
+
   /* 操作日志 */
   operationLogs: (params = {}) => request(`/api/logs/operations?${qs(params)}`),
   operationSummary: () => request('/api/logs/operations/summary'),

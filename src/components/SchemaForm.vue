@@ -89,6 +89,78 @@
           <!-- 颜色 -->
           <el-color-picker v-else-if="f.type === 'color'" v-model="form[f.name]" :disabled="isDisabled(f)" show-alpha />
 
+          <!-- 富文本：存 HTML，用多行编辑器 -->
+          <el-input
+            v-else-if="f.type === 'richtext'"
+            v-model="form[f.name]"
+            type="textarea"
+            :rows="5"
+            :disabled="isDisabled(f)"
+            :placeholder="f.placeholder || `请输入${f.title}，支持 HTML 标签`"
+          />
+
+          <!-- 进度 -->
+          <el-slider
+            v-else-if="f.type === 'progress'"
+            v-model="form[f.name]"
+            :min="0"
+            :max="100"
+            show-input
+            :disabled="isDisabled(f)"
+            style="width: 100%"
+          />
+
+          <!-- 时长（秒） -->
+          <div v-else-if="f.type === 'duration'" class="row" style="gap: 10px; width: 100%">
+            <el-input-number
+              v-model="form[f.name]"
+              :min="0"
+              :step="60"
+              controls-position="right"
+              :disabled="isDisabled(f)"
+              style="width: 200px"
+            />
+            <span class="tiny muted">秒（{{ durationText(form[f.name]) }}）</span>
+          </div>
+
+          <!-- 成员（单选 / 多选） -->
+          <el-select
+            v-else-if="f.type === 'user' || f.type === 'users'"
+            v-model="form[f.name]"
+            :multiple="f.type === 'users'"
+            :disabled="isDisabled(f)"
+            filterable
+            clearable
+            :placeholder="f.placeholder || `请选择${f.title}`"
+            style="width: 100%"
+          >
+            <el-option v-for="u in userOptions" :key="u.value" :label="u.label" :value="u.value">
+              <span>{{ u.label }}</span>
+              <span class="tiny muted" style="margin-left: 8px">{{ u.value }}</span>
+            </el-option>
+          </el-select>
+
+          <!-- 地理位置 -->
+          <el-input
+            v-else-if="f.type === 'location'"
+            v-model="form[f.name]"
+            :disabled="isDisabled(f)"
+            :placeholder="f.placeholder || '地址，或 经度,纬度（121.55,29.87）'"
+            clearable
+          >
+            <template #prefix><el-icon><Location /></el-icon></template>
+          </el-input>
+
+          <!-- 自动编号：平台生成，只读 -->
+          <el-input
+            v-else-if="f.type === 'auto_number'"
+            :model-value="form[f.name]"
+            disabled
+            placeholder="保存后自动生成"
+          >
+            <template #append>自动</template>
+          </el-input>
+
           <!-- 图片 -->
           <FileUploader v-else-if="f.type === 'image'" v-model="form[f.name]" type="image" :max-mb="8" />
 
@@ -152,11 +224,28 @@ const emit = defineEmits(['update:modelValue', 'change'])
 const formRef = ref()
 const form = reactive({})
 const relationOptions = ref({})
+const userOptions = ref([])
+
+const durationText = (v) => {
+  const n = Number(v) || 0
+  if (!n) return '0s'
+  const h = Math.floor(n / 3600)
+  const m = Math.floor((n % 3600) / 60)
+  const s = n % 60
+  return [h ? `${h}h` : '', m ? `${m}m` : '', s && !h ? `${s}s` : ''].filter(Boolean).join('') || '0s'
+}
 let syncing = false
 
 const blankOf = (f) => {
   if (f.type === 'boolean') return false
-  if (f.type === 'multiselect' || (f.type === 'relation' && f.relation_multiple) || f.type === 'json') return []
+  if (
+    f.type === 'multiselect' ||
+    f.type === 'users' ||
+    (f.type === 'relation' && f.relation_multiple) ||
+    f.type === 'json'
+  )
+    return []
+  if (f.type === 'progress') return 0
   if (f.type === 'file') return []
   if (f.type === 'image') return ''
   if (['number', 'integer', 'money', 'percent'].includes(f.type)) return null
@@ -348,6 +437,13 @@ const spanOf = (f) => ['text', 'json', 'multiselect', 'file', 'image'].includes(
 const isDisabled = (f) => props.disabled || states.value[f.name]?.disabled || !!f.rules?.computed
 
 onMounted(async () => {
+  if (props.fields.some((f) => f.type === 'user' || f.type === 'users')) {
+    try {
+      userOptions.value = await api.userOptions()
+    } catch {
+      userOptions.value = []
+    }
+  }
   for (const f of props.fields) {
     if (f.type === 'relation' && f.relation_target) {
       try {

@@ -80,6 +80,26 @@
               <span class="tiny mono">{{ row[f.name] }}</span>
             </span>
             <el-rate v-else-if="f.type === 'rating'" :model-value="Number(row[f.name]) || 0" disabled size="small" />
+            <div v-else-if="f.type === 'progress'" style="width: 100%; max-width: 150px">
+              <el-progress
+                :percentage="Number(row[f.name]) || 0"
+                :stroke-width="8"
+                :status="Number(row[f.name]) >= 100 ? 'success' : undefined"
+              />
+            </div>
+            <span v-else-if="f.type === 'richtext'" class="rich-cell" :title="stripHtml(row[f.name])">
+              {{ stripHtml(row[f.name]) || '—' }}
+            </span>
+            <span v-else-if="f.type === 'duration'" class="mono tiny">{{ durationText(row[f.name]) }}</span>
+            <span v-else-if="f.type === 'user' && row[f.name]">
+              <el-tag size="small" effect="plain">{{ userLabel(row[f.name]) }}</el-tag>
+            </span>
+            <span v-else-if="f.type === 'users'" class="row" style="gap: 4px; flex-wrap: wrap">
+              <el-tag v-for="u in row[f.name] || []" :key="u" size="small" effect="plain">{{ userLabel(u) }}</el-tag>
+              <span v-if="!(row[f.name] || []).length" class="muted">—</span>
+            </span>
+            <span v-else-if="f.type === 'auto_number'" class="mono tiny">{{ row[f.name] || '—' }}</span>
+            <span v-else-if="f.type === 'location'" class="tiny">{{ row[f.name] || '—' }}</span>
             <el-tag
               v-else-if="f.type === 'select' || f.type === 'multiselect'"
               size="small"
@@ -246,6 +266,28 @@ const rowActions = computed(() => (readOnly.value ? [] : ALL_ACTIONS.filter((a) 
 
 const isNumeric = (f) => ['number', 'integer', 'money', 'percent'].includes(f.type)
 const sortable = (f) => !['json', 'multiselect', 'text', 'file', 'image'].includes(f.type)
+const stripHtml = (v) =>
+  String(v ?? '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .trim()
+
+const durationText = (v) => {
+  const n = Number(v) || 0
+  if (!n) return '—'
+  const h = Math.floor(n / 3600)
+  const m = Math.floor((n % 3600) / 60)
+  const s = n % 60
+  return [h ? `${h}h` : '', m ? `${m}m` : '', s && !h ? `${s}s` : ''].filter(Boolean).join('') || '—'
+}
+
+const userOptions = ref([])
+const userLabel = (u) => {
+  const hit = userOptions.value.find((x) => x.value === u)
+  return hit ? hit.label : u
+}
+
 const widthOf = (f) => {
   const map = {
     text: 240,
@@ -271,7 +313,14 @@ const widthOf = (f) => {
     updated_at: 166,
     created_by: 116,
     updated_by: 116,
-    lookup: 150
+    lookup: 150,
+    richtext: 220,
+    progress: 160,
+    duration: 100,
+    user: 130,
+    users: 170,
+    location: 200,
+    auto_number: 176
   }
   return map[f.type] || 140
 }
@@ -476,6 +525,13 @@ async function handleAction(a, row) {
 
 onMounted(async () => {
   await loadFields()
+  if (fields.value.some((f) => f.type === 'user' || f.type === 'users')) {
+    try {
+      userOptions.value = await api.userOptions()
+    } catch {
+      userOptions.value = []
+    }
+  }
   await load()
   if (!props.readOnly && canWrite()) {
     try {

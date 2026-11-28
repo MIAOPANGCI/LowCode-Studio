@@ -212,6 +212,31 @@ export async function getRecord(collectionName, id) {
   return serializeRow(fields, normalizeRow(row))
 }
 
+/* ------------------------------ 自动编号 ------------------------------- */
+
+/** 生成「前缀-YYYYMMDD-0001」形式的编号；同一天同表内递增 */
+async function nextAutoNumber(collectionName, field, drv, snapshot) {
+  const cfg = typeof field.config === 'string' ? parseJSON(field.config, {}) : field.config || {}
+  const prefix = String(cfg.prefix || 'NO').trim().toUpperCase() || 'NO'
+  const now = new Date()
+  const pad = (n) => String(n).padStart(2, '0')
+  const head = `${prefix}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-`
+  const table = drv.quote(tableOf(collectionName))
+  const col = drv.quote(field.name)
+  let last = ''
+  try {
+    const rows = await drv.query(
+      `SELECT ${col} AS v FROM ${table} WHERE ${col} LIKE ? ORDER BY ${col} DESC ${
+        drv.dialect === 'oracle' ? 'FETCH FIRST 1 ROWS ONLY' : 'LIMIT 1'
+      }`,
+      [`${head}%`]
+    )
+    last = rows[0]?.v ?? rows[0]?.V ?? ''
+  } catch {}
+  const seq = last ? Number(String(last).slice(head.length)) + 1 : 1
+  return head + String(Number.isFinite(seq) && seq > 0 ? seq : 1).padStart(4, '0')
+}
+
 /* --------------------------------- 写 ---------------------------------- */
 
 /** 自动取值字段：按条件从关联表取一条记录的字段值 */
@@ -260,6 +285,12 @@ export async function insertRecord(collectionName, data, options = {}) {
   }
 
   await resolveLookups(collectionName, fields, finalData)
+
+  for (const f of fields) {
+    if (f.type !== 'auto_number') continue
+    if (finalData[f.name]) continue
+    finalData[f.name] = await nextAutoNumber(collectionName, f, drv)
+  }
 
   const cols = []
   const holders = []

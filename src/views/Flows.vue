@@ -438,6 +438,11 @@ async function openEditor(f) {
     form.collection_name = collections.value[0]?.name || ''
   }
   await loadFields()
+  // 回填时把用到的关联表的字段也预加载进来，否则「字段」下拉是空的
+  const needed = new Set()
+  for (const c of form.condition?.conditions || []) if (c.collection) needed.add(c.collection)
+  for (const a of form.actions || []) if (a.type === 'updateRelated' && a.collection) needed.add(a.collection)
+  await Promise.all([...needed].map((n) => loadRelated(n)))
   dlg.value = true
 }
 

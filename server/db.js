@@ -206,6 +206,14 @@ export const FIELD_TYPES = {
   color: { sql: 'TEXT', label: '颜色', icon: 'Brush' },
   rating: { sql: 'INTEGER', label: '评分', icon: 'Star' },
   phone: { sql: 'TEXT', label: '手机号', icon: 'Iphone' },
+  richtext: { sql: 'TEXT', label: '富文本', icon: 'Reading' },
+  progress: { sql: 'INTEGER', label: '进度', icon: 'TrendCharts' },
+  duration: { sql: 'INTEGER', label: '时长', icon: 'Timer' },
+  user: { sql: 'TEXT', label: '成员', icon: 'UserFilled' },
+  users: { sql: 'TEXT', label: '成员（多选）', icon: 'Avatar' },
+  location: { sql: 'TEXT', label: '地理位置', icon: 'Location' },
+  /* 自动编号：新增时由平台生成，不可手填；可自定义列名与前缀 */
+  auto_number: { sql: 'TEXT', label: '自动编号', icon: 'Ticket', system: true },
   /* 系统自动字段：由平台写入，不可手填 */
   created_at: { sql: 'TEXT', label: '创建时间', icon: 'Clock', auto: true },
   updated_at: { sql: 'TEXT', label: '更新时间', icon: 'Refresh', auto: true },
@@ -224,8 +232,8 @@ export const AUTO_COLUMNS = {
 }
 export const isAutoType = (t) => !!FIELD_TYPES[t]?.auto
 
-export const JSON_TYPES = new Set(['multiselect', 'json', 'file'])
-export const NUMERIC_TYPES = new Set(['number', 'money', 'percent', 'integer', 'rating'])
+export const JSON_TYPES = new Set(['multiselect', 'json', 'file', 'users'])
+export const NUMERIC_TYPES = new Set(['number', 'money', 'percent', 'integer', 'rating', 'progress', 'duration'])
 
 /* -------------------------------------------------------------------------- */
 /*  基础工具                                                                   */
@@ -409,10 +417,14 @@ export function toDbValue(field, value) {
       return Number.isFinite(Number(value)) ? Number(value) : null
     case 'integer':
     case 'rating':
+    case 'duration':
       return Number.isFinite(Number(value)) ? Math.trunc(Number(value)) : null
+    case 'progress':
+      return Number.isFinite(Number(value)) ? Math.min(100, Math.max(0, Math.trunc(Number(value)))) : null
     case 'multiselect':
     case 'json':
     case 'file':
+    case 'users':
       return JSON.stringify(value)
     case 'image':
       return String(value)
@@ -430,9 +442,9 @@ export function fromDbValue(field, value) {
     if (field.type === 'boolean') return false
     if (field.type === 'file') return []
     if (field.type === 'image') return ''
-    if (field.type === 'multiselect' || field.type === 'json') return []
+    if (field.type === 'multiselect' || field.type === 'json' || field.type === 'users') return []
     if (field.type === 'relation' && field.relation_multiple) return []
-    if (field.type === 'rating') return 0
+    if (field.type === 'rating' || field.type === 'progress' || field.type === 'duration') return 0
     return ''
   }
   switch (field.type) {
@@ -441,6 +453,7 @@ export function fromDbValue(field, value) {
     case 'multiselect':
     case 'json':
     case 'file':
+    case 'users':
       return parseJSON(value, [])
     case 'image': {
       if (typeof value !== 'string') return value || ''
@@ -460,6 +473,8 @@ export function fromDbValue(field, value) {
     case 'relation':
       return field.relation_multiple ? parseJSON(value, []) : value
     case 'rating':
+    case 'progress':
+    case 'duration':
       return Number(value)
     default:
       return value
@@ -498,7 +513,7 @@ export async function validateRecord(fields, payload, { partial = false, id = nu
     }
     if (empty) {
       if (f.required) errors.push(`「${f.title}」为必填项`)
-      data[f.name] = toDbValue(f, null)
+      data[f.name] = null
       continue
     }
     if (NUMERIC_TYPES.has(f.type) && !Number.isFinite(Number(v))) {
@@ -515,6 +530,12 @@ export async function validateRecord(fields, payload, { partial = false, id = nu
     if (f.type === 'rating' && (Number(v) < 0 || Number(v) > 5)) {
       errors.push(`「${f.title}」评分需在 0-5 之间`)
     }
+    if (f.type === 'progress' && (Number(v) < 0 || Number(v) > 100)) {
+      errors.push(`「${f.title}」需在 0-100 之间`)
+    }
+    if ((f.type === 'users' || f.type === 'multiselect' || f.type === 'file') && !Array.isArray(v)) {
+      errors.push(`「${f.title}」应为数组`)
+    }
     if (f.required === false && v === '' && f.type === 'phone') {
       // no-op，保留扩展
     }
@@ -530,7 +551,9 @@ export async function validateRecord(fields, payload, { partial = false, id = nu
       const rows = await drv.query(sql, params)
       if (rows.length) errors.push(`「${f.title}」已存在，不能重复`)
     }
-    data[f.name] = toDbValue(f, v)
+    // 注意：这里只返回原始值，入库前由 data.js 统一转一次，
+    // 否则 JSON 类字段会被 stringify 两次，读出来是字符串而不是数组
+    data[f.name] = v
   }
   return { errors, data }
 }
