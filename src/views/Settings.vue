@@ -66,6 +66,20 @@
                 </el-button>
               </div>
             </el-form-item>
+            <el-form-item label="装饰光晕（左侧右下角的蓝色光斑）">
+              <div class="row" style="gap: 12px; flex-wrap: wrap">
+                <el-switch v-model="themeForm.loginGlow" active-text="显示" inactive-text="隐藏" />
+                <template v-if="themeForm.loginGlow">
+                  <el-color-picker v-model="themeForm.loginGlowColor" />
+                  <span class="tiny muted">透明度</span>
+                  <el-slider v-model="themeForm.loginGlowOpacity" :min="0" :max="100" :step="5" style="width: 160px" />
+                  <span class="tiny mono">{{ themeForm.loginGlowOpacity }}%</span>
+                </template>
+              </div>
+              <div class="tiny muted" style="margin-top: 4px">
+                用背景图时如果觉得光斑突兀，可以关掉或调低透明度
+              </div>
+            </el-form-item>
             <el-form-item label="左侧背景图（可选）">
               <div class="row" style="gap: 14px">
                 <FileUploader v-model="themeForm.loginBg" type="image" />
@@ -485,6 +499,9 @@ const themeForm = reactive({
   loginHeroDesc: '',
   loginPoints: [],
   loginBg: '',
+  loginGlow: true,
+  loginGlowColor: '#3b6cf6',
+  loginGlowOpacity: 35,
   showDemoAccounts: true,
   demoAccounts: []
 })
@@ -497,7 +514,8 @@ function previewTheme() {
 }
 
 function previewLogin() {
-  window.open('/login', '_blank')
+  // 已登录时直接打开 /login 会被守卫弹回工作台，带 preview=1 绕过
+  window.open('/login?preview=1', '_blank')
 }
 
 function addFromUser(username) {

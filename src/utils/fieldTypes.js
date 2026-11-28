@@ -171,6 +171,51 @@ export const TYPES = [
     example: '13805741234'
   },
   {
+    value: 'lookup',
+    label: '自动取值',
+    icon: 'MagicStick',
+    group: '关系',
+    usage: '创建时按条件从关联表取一个字段值',
+    detail: '例如选了「客户」后，自动把客户的「等级」带过来；平台按你配置的匹配条件去找那条记录，取指定字段。自动更新，不用手填。',
+    example: '选客户 宁波精成 → 自动带出等级「A 类重点」'
+  },
+  {
+    value: 'created_at',
+    label: '创建时间',
+    icon: 'Clock',
+    group: '系统自动',
+    usage: '记录创建的时刻',
+    detail: '平台在新增时自动写入，只读不可编辑；列表可排序，适合做“按创建时间倒序”。',
+    example: '2026-11-28 00:41:00'
+  },
+  {
+    value: 'updated_at',
+    label: '更新时间',
+    icon: 'Refresh',
+    group: '系统自动',
+    usage: '最后一次修改的时刻',
+    detail: '每次保存自动刷新，只读；可用于判断“多久没更新”。',
+    example: '2026-11-28 01:05:12'
+  },
+  {
+    value: 'created_by',
+    label: '创建人',
+    icon: 'User',
+    group: '系统自动',
+    usage: '谁创建的这条记录',
+    detail: '记录当前登录用户的姓名，只读；用于责任追溯。',
+    example: '系统管理员'
+  },
+  {
+    value: 'updated_by',
+    label: '更新人',
+    icon: 'EditPen',
+    group: '系统自动',
+    usage: '最后一个修改的人',
+    detail: '每次保存更新为当前操作人，只读；配合更新时间看改动轨迹。',
+    example: '业务编辑'
+  },
+  {
     value: 'json',
     label: 'JSON',
     icon: 'DataLine',

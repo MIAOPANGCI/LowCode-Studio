@@ -266,7 +266,12 @@ const widthOf = (f) => {
     percent: 110,
     number: 120,
     integer: 104,
-    json: 200
+    json: 200,
+    created_at: 166,
+    updated_at: 166,
+    created_by: 116,
+    updated_by: 116,
+    lookup: 150
   }
   return map[f.type] || 140
 }

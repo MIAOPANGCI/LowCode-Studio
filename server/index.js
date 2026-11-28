@@ -26,6 +26,7 @@ import {
   dropPhysicalTable,
   validateRecord,
   parseJSON,
+  ensureSystemColumns,
   DATA_DIR,
   DB_FILE
 } from './db.js'
@@ -147,8 +148,11 @@ const DEFAULT_SETTINGS = {
   /* 登录页左侧区 */
   loginHeroTitle: '配置出业务系统\n不用等排期',
   loginHeroDesc: '数据建模 · 页面编排 · 联动规则 · 自动化流程 · 三级权限 · 多数据源',
-  loginPoints: ['15 种字段类型，含图片与附件', '可视化联动规则，不用写表达式', '分享链接可设有效期，只读查询'],
+  loginPoints: ['20 种字段类型，含图片、附件与自动字段', '可视化联动规则，不用写表达式', '支持跨表自动化与只读分享链接'],
   loginBg: '',
+  loginGlow: true,
+  loginGlowColor: '#3b6cf6',
+  loginGlowOpacity: 35,
   /* 登录页演示账号 */
   showDemoAccounts: true,
   demoAccounts: [
@@ -407,18 +411,24 @@ app.post('/api/collections/:name/fields', requireDesign, wrap(async (req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
   const f = req.body || {}
+  // 系统自动字段先把名字定成系统列名，再做校验
+  if (FIELD_TYPES[f.type]?.auto) f.name = f.type
   assert(isValidName(f.name), '字段标识需为小写字母开头，仅含小写字母、数字、下划线')
   assert(!getField(col.name, f.name), '该字段标识已存在')
   assert(FIELD_TYPES[f.type], '不支持的字段类型')
   if (f.type === 'relation') assert(f.relation_target, '关联字段需选择目标数据表')
+  if (f.type === 'lookup') {
+    const cfg = f.config || {}
+    assert(cfg.source && cfg.matchLocal && cfg.matchTarget && cfg.sourceField, '自动取值字段需配置来源表、匹配条件与取值字段')
+  }
   const sort = (get('SELECT MAX(sort) AS m FROM sys_field WHERE collection_name=?', [col.name])?.m || 0) + 1
   run(
-    `INSERT INTO sys_field (collection_name,name,title,type,required,unique_flag,default_value,options,relation_target,relation_multiple,placeholder,rules,sort)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO sys_field (collection_name,name,title,type,required,unique_flag,default_value,options,relation_target,relation_multiple,placeholder,rules,config,sort)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       col.name,
       f.name,
-      f.title || f.name,
+      f.title || FIELD_TYPES[f.type]?.label || f.name,
       f.type,
       f.required ? 1 : 0,
       f.unique_flag ? 1 : 0,
@@ -428,6 +438,7 @@ app.post('/api/collections/:name/fields', requireDesign, wrap(async (req) => {
       f.relation_multiple ? 1 : 0,
       f.placeholder || '',
       JSON.stringify(f.rules || {}),
+      JSON.stringify(f.config || {}),
       sort
     ]
   )
@@ -707,7 +718,7 @@ app.post('/api/data/:name', requireWrite, wrap(async (req) => {
     e.status = 422
     throw e
   }
-  return insertRecord(col.name, data)
+  return insertRecord(col.name, data, { actor: req.user?.name || '' })
 }))
 
 app.put('/api/data/:name/:id', requireWrite, wrap(async (req) => {
@@ -725,7 +736,7 @@ app.put('/api/data/:name/:id', requireWrite, wrap(async (req) => {
     e.status = 422
     throw e
   }
-  return updateRecord(col.name, Number(req.params.id), data)
+  return updateRecord(col.name, Number(req.params.id), data, { actor: req.user?.name || '' })
 }))
 
 app.delete('/api/data/:name/:id', requireWrite, wrap(async (req) => {
@@ -1057,6 +1068,15 @@ try {
 } catch (e) {
   console.error('[seed]', e.message)
 }
+// 老表补 created_by / updated_by（一次性，逐次启动检查）
+for (const c of all('SELECT name FROM sys_collection')) {
+  try {
+    await ensureSystemColumns(c.name)
+  } catch (e) {
+    console.warn('[migrate]', c.name, e.message)
+  }
+}
+
 startScheduler()
 
 const PORT = process.env.PORT || 3001

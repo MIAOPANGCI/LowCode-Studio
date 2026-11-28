@@ -1,6 +1,6 @@
 <template>
   <div class="login-page">
-    <div class="login-left" :style="bgStyle">
+    <div class="login-left" :class="{ 'no-glow': !showGlow }" :style="bgStyle">
       <div class="login-brand">
         <img v-if="settings.logo" :src="settings.logo" class="brand-logo" alt="logo" />
         <div v-else class="brand-mark" style="width: 34px; height: 34px; font-size: 16px">L</div>
@@ -18,6 +18,9 @@
       </div>
 
       <div class="login-foot">v{{ version }} · 元数据驱动</div>
+      <el-button v-if="isPreview" class="preview-back" size="small" @click="backToAdmin">
+        返回管理后台
+      </el-button>
     </div>
 
     <div class="login-right">
@@ -59,7 +62,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import api from '../api.js'
-import { setAuth } from '../auth.js'
+import { setAuth, auth } from '../auth.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -67,6 +70,11 @@ const loading = ref(false)
 const form = reactive({ username: '', password: '' })
 const settings = ref({})
 const version = ref('')
+const isPreview = computed(() => route.query.preview === '1' && !!auth.token)
+
+function backToAdmin() {
+  router.push('/')
+}
 
 const heroTitle = computed(() => settings.value.loginHeroTitle || '配置出业务系统\n不用等排期')
 const heroPoints = computed(() =>
@@ -78,10 +86,17 @@ const demoAccounts = computed(() => {
   return list.filter((a) => a && a.username)
 })
 
+const showGlow = computed(() => settings.value.loginGlow !== false)
+
 const bgStyle = computed(() => {
   const bg = settings.value.loginBg
-  if (!bg) return {}
+  const style = {
+    '--glow-color': settings.value.loginGlowColor || '#3b6cf6',
+    '--glow-opacity': String((Number(settings.value.loginGlowOpacity ?? 35) || 0) / 100)
+  }
+  if (!bg) return style
   return {
+    ...style,
     backgroundImage: `linear-gradient(rgba(10, 15, 26, 0.72), rgba(10, 15, 26, 0.88)), url(${bg})`,
     backgroundSize: 'cover',
     backgroundPosition: 'center'
@@ -128,9 +143,12 @@ onMounted(async () => {
 }
 .login-left::after {
   content: ''; position: absolute; width: 520px; height: 520px; right: -180px; bottom: -200px;
-  background: radial-gradient(circle, rgba(59, 108, 246, 0.35), transparent 65%); border-radius: 50%;
+  background: radial-gradient(circle, var(--glow-color, #3b6cf6), transparent 65%);
+  opacity: var(--glow-opacity, 0.35);
+  border-radius: 50%;
   pointer-events: none;
 }
+.login-left.no-glow::after { display: none; }
 .login-brand { display: flex; align-items: center; gap: 10px; position: relative; z-index: 1; }
 .brand-logo { height: 32px; max-width: 160px; object-fit: contain; border-radius: 6px; background: rgba(255, 255, 255, 0.06); }
 .login-hero { position: relative; z-index: 1; }
@@ -143,6 +161,7 @@ onMounted(async () => {
 .login-point { display: flex; align-items: center; gap: 8px; color: #ccd6e8; font-size: 13.5px; }
 .login-point .el-icon { color: #67c23a; }
 .login-foot { color: #5c6779; font-size: 12px; position: relative; z-index: 1; }
+.preview-back { position: absolute; right: 24px; bottom: 24px; z-index: 2; }
 .login-right { display: flex; align-items: center; justify-content: center; background: var(--bg); padding: 30px; }
 .login-box { width: 100%; max-width: 380px; }
 .login-box h2 { font-size: 26px; margin: 0; letter-spacing: -0.3px; }

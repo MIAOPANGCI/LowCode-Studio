@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS sys_field (
   relation_multiple INTEGER DEFAULT 0,
   placeholder       TEXT DEFAULT '',
   rules             TEXT DEFAULT '{}',
+  config            TEXT DEFAULT '{}',
   sort              INTEGER DEFAULT 0,
   UNIQUE(collection_name, name)
 );
@@ -160,6 +161,7 @@ function ensureColumn(table, column, ddl) {
   }
 }
 ensureColumn('sys_collection', 'datasource', 'datasource TEXT DEFAULT \'default\'')
+ensureColumn('sys_field', 'config', "config TEXT DEFAULT '{}'")
 
 /* -------------------------------------------------------------------------- */
 /*  字段类型                                                                   */
@@ -185,8 +187,24 @@ export const FIELD_TYPES = {
   file: { sql: 'TEXT', label: '附件', icon: 'Files' },
   color: { sql: 'TEXT', label: '颜色', icon: 'Brush' },
   rating: { sql: 'INTEGER', label: '评分', icon: 'Star' },
-  phone: { sql: 'TEXT', label: '手机号', icon: 'Iphone' }
+  phone: { sql: 'TEXT', label: '手机号', icon: 'Iphone' },
+  /* 系统自动字段：由平台写入，不可手填 */
+  created_at: { sql: 'TEXT', label: '创建时间', icon: 'Clock', auto: true },
+  updated_at: { sql: 'TEXT', label: '更新时间', icon: 'Refresh', auto: true },
+  created_by: { sql: 'TEXT', label: '创建人', icon: 'User', auto: true },
+  updated_by: { sql: 'TEXT', label: '更新人', icon: 'EditPen', auto: true },
+  /* 自动取值：按条件从关联记录 copy 一个字段 */
+  lookup: { sql: 'TEXT', label: '自动取值', icon: 'MagicStick' }
 }
+
+/** 自动字段物理列名（与建表语句里的系统列一致，不重复建列） */
+export const AUTO_COLUMNS = {
+  created_at: 'created_at',
+  updated_at: 'updated_at',
+  created_by: 'created_by',
+  updated_by: 'updated_by'
+}
+export const isAutoType = (t) => !!FIELD_TYPES[t]?.auto
 
 export const JSON_TYPES = new Set(['multiselect', 'json', 'file'])
 export const NUMERIC_TYPES = new Set(['number', 'money', 'percent', 'integer', 'rating'])
@@ -250,7 +268,8 @@ export function getFields(collectionName) {
     unique_flag: !!f.unique_flag,
     relation_multiple: !!f.relation_multiple,
     options: parseJSON(f.options, []),
-    rules: parseJSON(f.rules, {})
+    rules: parseJSON(f.rules, {}),
+    config: parseJSON(f.config, {})
   }))
 }
 
@@ -296,9 +315,28 @@ export async function createPhysicalTable(collectionName) {
   } catch (e) {
     console.warn('[create table]', e.message)
   }
+  await ensureSystemColumns(collectionName)
+}
+
+/** 老表补 created_by / updated_by 列 */
+export async function ensureSystemColumns(collectionName) {
+  const drv = await driverOf(collectionName)
+  const table = tableOf(collectionName)
+  try {
+    const cols = (await drv.columns(table)).map((c) => String(c).toLowerCase())
+    for (const col of ['created_by', 'updated_by']) {
+      if (!cols.includes(col)) await drv.exec(drv.ddl.add(table, { name: col, type: 'string' }))
+    }
+  } catch (e) {
+    console.warn('[system columns]', e.message)
+  }
 }
 
 export async function addPhysicalColumn(collectionName, field) {
+  if (isAutoType(field.type)) {
+    await ensureSystemColumns(collectionName)
+    return
+  }
   const drv = await driverOf(collectionName)
   const table = tableOf(collectionName)
   const cols = await drv.columns(table)
@@ -412,7 +450,13 @@ export function fromDbValue(field, value) {
 
 export function serializeRow(fields, row) {
   if (!row) return null
-  const out = { id: row.id, created_at: row.created_at, updated_at: row.updated_at }
+  const out = {
+    id: row.id,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    created_by: row.created_by ?? '',
+    updated_by: row.updated_by ?? ''
+  }
   for (const f of fields) out[f.name] = fromDbValue(f, row[f.name])
   return out
 }
@@ -425,6 +469,7 @@ export async function validateRecord(fields, payload, { partial = false, id = nu
   const errors = []
   const data = {}
   for (const f of fields) {
+    if (isAutoType(f.type)) continue
     const has = Object.prototype.hasOwnProperty.call(payload, f.name)
     const v = payload[f.name]
     const empty = v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)

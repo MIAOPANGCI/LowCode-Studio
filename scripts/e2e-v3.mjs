@@ -125,21 +125,23 @@ await shot('v4-shares-tab')
 
 /* ---------- E. 自动化动作编辑器 ---------- */
 await go('/flows', 2600)
-await ev(`(() => { const b = [...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='编辑'); b && b.click(); return true })()`)
+await ev(`(() => {
+  const card = [...document.querySelectorAll('.flow-card, .card')].find(c => c.innerText.includes('大额合同自动升级客户'))
+  const b = card ? [...card.querySelectorAll('button')].find(x => x.textContent.trim() === '编辑') : null
+  if (b) { b.click(); return true }
+  const any = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '编辑')
+  any && any.click()
+  return !!any
+})()`)
 await sleep(1200)
-// 把动作切到「更新字段」，检查选择式编辑器
+// 新增一个动作（默认类型为「更新字段」），检查选择式编辑器
 await ev(`(() => {
-  const box = document.querySelector('.el-dialog .action-box')
-  box?.querySelector('.el-select__wrapper')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  return !!box
+  const d = document.querySelector('.el-dialog')
+  const b = d && [...d.querySelectorAll('button')].find(x => x.textContent.includes('添加动作'))
+  b && b.click()
+  return !!b
 })()`)
-await sleep(700)
-await ev(`(() => {
-  const opt = [...document.querySelectorAll('.el-select-dropdown__item')].find(o => o.textContent.includes('更新字段'))
-  if (opt) opt.click()
-  return !!opt
-})()`)
-await sleep(800)
+await sleep(900)
 const autoEditor = await ev(`(() => {
   const d = document.querySelector('.el-dialog')
   if (!d) return { ok: false }

@@ -16,14 +16,27 @@ export const OPERATORS = [
 export const NO_VALUE_OPS = new Set(['empty', 'notempty', 'truthy', 'falsy'])
 
 export const RULE_ACTIONS = [
-  { value: 'show', label: '显示本字段' },
-  { value: 'hide', label: '隐藏本字段' },
+  { value: 'show', label: '显示字段' },
+  { value: 'hide', label: '隐藏字段' },
   { value: 'require', label: '设为必填' },
   { value: 'unrequire', label: '设为选填' },
-  { value: 'disable', label: '禁用本字段' },
-  { value: 'enable', label: '启用本字段' },
-  { value: 'setValue', label: '自动赋值' }
+  { value: 'disable', label: '禁用字段' },
+  { value: 'enable', label: '启用字段' },
+  { value: 'setValue', label: '自动赋值' },
+  { value: 'clear', label: '清空字段' }
 ]
+
+/** 该动作是否可以指定作用字段（默认是本字段） */
+export const ACTION_NEEDS_TARGET = new Set([
+  'show',
+  'hide',
+  'require',
+  'unrequire',
+  'disable',
+  'enable',
+  'setValue',
+  'clear'
+])
 
 export const ACTION_LABEL = RULE_ACTIONS.reduce((m, a) => ({ ...m, [a.value]: a.label }), {})
 export const OP_LABEL = OPERATORS.reduce((m, o) => ({ ...m, [o.value]: o.label }), {})
@@ -167,6 +180,62 @@ export function fieldState(field, model = {}) {
   return { visible, disabled, required, assignments }
 }
 
+/**
+ * 一次算出整张表单每个字段的状态。
+ * 与 fieldState 的区别：支持把动作作用到别的字段（rule.target），并返回需要写入的值。
+ */
+export function computeFieldStates(fields = [], model = {}) {
+  const states = {}
+  for (const f of fields) {
+    states[f.name] = { visible: true, disabled: false, required: !!f.required }
+  }
+  for (const f of fields) {
+    const r = f.rules || {}
+    if (r.visibleWhen) states[f.name].visible = !!evalExpr(r.visibleWhen, model)
+    if (r.disabledWhen) states[f.name].disabled = !!evalExpr(r.disabledWhen, model)
+    if (r.requiredWhen) states[f.name].required = !!evalExpr(r.requiredWhen, model)
+  }
+
+  const assignments = []
+  for (const f of fields) {
+    for (const rule of f.rules?.list || []) {
+      if (!matchWhen(rule.when, model)) continue
+      const targetName = rule.target || f.name
+      const st = states[targetName]
+      if (!st) continue
+      switch (rule.action) {
+        case 'show':
+          st.visible = true
+          break
+        case 'hide':
+          st.visible = false
+          break
+        case 'require':
+          st.required = true
+          break
+        case 'unrequire':
+          st.required = false
+          break
+        case 'disable':
+          st.disabled = true
+          break
+        case 'enable':
+          st.disabled = false
+          break
+        case 'clear':
+          assignments.push({ field: targetName, value: '', blank: true })
+          break
+        case 'setValue':
+          assignments.push({ field: targetName, value: rule.value })
+          break
+        default:
+          break
+      }
+    }
+  }
+  return { states, assignments }
+}
+
 /** 把规则翻译成一句人话，用于列表与说明 */
 export function ruleSummary(field, fields = []) {
   const r = field?.rules || {}
@@ -194,7 +263,8 @@ export function ruleSummary(field, fields = []) {
     if (!conds.length) continue
     const condText = conds.join('').replace(/ (且|或) $/, '')
     const act = ACTION_LABEL[rule.action] || rule.action
-    parts.push(`当 ${condText} 时，${act}`)
+    const targetName = rule.target && rule.target !== field.name ? `「${labelOf(rule.target)}」` : '本字段'
+    parts.push(`当 ${condText} 时，${act}${targetName}`)
   }
   if (r.visibleWhen) parts.push(`当「${r.visibleWhen}」时显示`)
   if (r.requiredWhen) parts.push(`当「${r.requiredWhen}」时必填`)

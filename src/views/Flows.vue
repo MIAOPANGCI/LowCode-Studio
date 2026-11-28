@@ -28,7 +28,7 @@
             <b>触发：</b>{{ triggerText(f) }}
           </div>
           <div class="tiny" style="color: var(--text-2); line-height: 1.7; margin-top: 4px">
-            <b>动作：</b>{{ (f.actions || []).map((a) => actionLabel(a.type)).join(' → ') || '未配置' }}
+            <b>动作：</b>{{ (f.actions || []).map((a) => actionSummary(a)).join(' → ') || '未配置' }}
           </div>
         </div>
 
@@ -88,8 +88,32 @@
             <el-button size="small" @click="addCondition"><el-icon><Plus /></el-icon> 添加条件</el-button>
           </div>
           <div v-for="(c, i) in form.condition.conditions" :key="i" class="row" style="gap: 6px; margin-bottom: 8px">
+            <el-select
+              :model-value="c.collection ? 'related' : 'self'"
+              size="small"
+              style="width: 86px"
+              @update:model-value="(m) => setCondSource(c, m)"
+            >
+              <el-option label="本表" value="self" />
+              <el-option label="关联表" value="related" />
+            </el-select>
+            <el-select
+              v-if="c.collection || c.viaMode"
+              :model-value="c.via"
+              size="small"
+              placeholder="经哪个关联字段"
+              style="width: 150px"
+              @update:model-value="(n) => setCondVia(c, n)"
+            >
+              <el-option
+                v-for="f in relationFields"
+                :key="f.name"
+                :label="`${f.title} → ${f.relation_target}`"
+                :value="f.name"
+              />
+            </el-select>
             <el-select v-model="c.field" size="small" placeholder="字段" style="width: 130px">
-              <el-option v-for="f in fields" :key="f.name" :label="f.title" :value="f.name" />
+              <el-option v-for="f in condFields(c)" :key="f.name" :label="f.title" :value="f.name" />
             </el-select>
             <el-select v-model="c.op" size="small" style="width: 110px">
               <el-option v-for="o in OPERATORS" :key="o.value" :label="o.label" :value="o.value" />
@@ -151,7 +175,8 @@
         <div v-for="(a, i) in form.actions" :key="i" class="action-box">
           <div class="row" style="justify-content: space-between; margin-bottom: 8px">
             <el-select v-model="a.type" size="small" style="width: 170px">
-              <el-option label="更新字段" value="update" />
+              <el-option label="更新本记录字段" value="update" />
+              <el-option label="更新关联表字段" value="updateRelated" />
               <el-option label="执行脚本" value="script" />
               <el-option label="调用外部接口" value="request" />
               <el-option label="发出通知" value="notify" />
@@ -225,6 +250,41 @@
             </template>
           </div>
 
+          <!-- 更新关联表 -->
+          <div v-else-if="a.type === 'updateRelated'" class="col" style="gap: 8px">
+            <div class="row" style="gap: 8px">
+              <el-select
+                v-model="a.localField"
+                size="small"
+                placeholder="本记录的关联字段"
+                style="width: 190px"
+                @change="(v) => onRelatedLocalChange(a, v)"
+              >
+                <el-option
+                  v-for="f in relationFields"
+                  :key="f.name"
+                  :label="`${f.title} → ${f.relation_target}`"
+                  :value="f.name"
+                />
+              </el-select>
+              <el-select v-model="a.collection" size="small" placeholder="目标表" style="width: 170px" @change="loadRelated">
+                <el-option v-for="c in collections" :key="c.name" :label="c.title" :value="c.name" />
+              </el-select>
+            </div>
+            <div class="row" style="gap: 8px">
+              <el-select v-model="a.field" size="small" placeholder="要修改的字段" style="width: 190px">
+                <el-option
+                  v-for="f in (relatedFields[a.collection] || []).filter((x) => !['created_at', 'created_by', 'updated_at', 'updated_by', 'lookup'].includes(x.type))"
+                  :key="f.name"
+                  :label="f.title"
+                  :value="f.name"
+                />
+              </el-select>
+              <el-input v-model="a.value" size="small" placeholder="新值，可用 {{字段名}} 引用触发记录" style="flex: 1" />
+            </div>
+            <div class="tiny muted">执行时会用触发记录里该关联字段的值去定位目标记录，再改它的字段。</div>
+          </div>
+
           <!-- 执行脚本 -->
           <div v-else-if="a.type === 'script'" class="col">
             <el-input
@@ -296,7 +356,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api.js'
 import { OPERATORS, NO_VALUE_OPS } from '../utils/rules.js'
@@ -323,16 +383,32 @@ const blankForm = () => ({
 })
 const form = reactive(blankForm())
 
-const actionLabel = (t) => ({ update: '更新字段', script: '执行脚本', request: '调用接口', notify: '发出通知' })[t] || t
+const actionLabel = (t) =>
+  ({ update: '更新字段', updateRelated: '更新关联表', script: '执行脚本', request: '调用接口', notify: '发出通知' })[t] || t
+
+const collectionTitle = (name) => collections.value.find((c) => c.name === name)?.title || name
 const eventLabel = (f) =>
   f.event === 'schedule' ? `每 ${f.schedule_minutes} 分钟` : { created: '创建后', updated: '更新后', deleted: '删除后' }[f.event] || f.event
+
+function actionSummary(a) {
+  if (a.type === 'updateRelated') {
+    return `${actionLabel(a.type)} ${collectionTitle(a.collection)}.${a.field}`
+  }
+  if (a.type === 'update') return `${actionLabel(a.type)} ${a.field || ''}`.trim()
+  return actionLabel(a.type)
+}
 
 function triggerText(f) {
   const base = f.event === 'schedule' ? `每 ${f.schedule_minutes} 分钟` : `当「${f.collection_name}」记录${{ created: '创建', updated: '更新', deleted: '删除' }[f.event] || f.event}后`
   const conds = (f.condition?.conditions || []).filter((c) => c.field)
   if (!conds.length) return base
   const text = conds
-    .map((c) => `${c.field} ${OPERATORS.find((o) => o.value === c.op)?.label || c.op}${NO_VALUE_OPS.has(c.op) ? '' : ' ' + c.value}`)
+    .map((c) => {
+      const src = c.collection ? `${collectionTitle(c.collection)}.` : ''
+      return `${src}${c.field} ${OPERATORS.find((o) => o.value === c.op)?.label || c.op}${
+        NO_VALUE_OPS.has(c.op) ? '' : ' ' + c.value
+      }`
+    })
     .join(f.condition.logic === 'or' ? ' 或 ' : ' 且 ')
   return `${base}，且 ${text}`
 }
@@ -367,6 +443,53 @@ async function openEditor(f) {
 
 function addCondition() {
   form.condition.conditions.push({ field: '', op: 'eq', value: '' })
+}
+
+const relationFields = computed(() => fields.value.filter((f) => f.type === 'relation' && f.relation_target))
+const relatedFields = ref({})
+
+async function loadRelated(name) {
+  if (!name || relatedFields.value[name]) return relatedFields.value[name] || []
+  try {
+    relatedFields.value[name] = await api.flowFields(name)
+  } catch {
+    relatedFields.value[name] = []
+  }
+  return relatedFields.value[name]
+}
+
+const condFields = (c) => (c.collection ? relatedFields.value[c.collection] || [] : fields.value)
+
+function setCondSource(c, mode) {
+  if (mode === 'self') {
+    c.collection = ''
+    c.via = ''
+    c.viaMode = false
+    c.field = ''
+  } else {
+    c.viaMode = true
+    c.collection = ''
+    c.via = ''
+    c.field = ''
+  }
+}
+
+async function setCondVia(c, name) {
+  const f = relationFields.value.find((x) => x.name === name)
+  c.via = name
+  c.collection = f?.relation_target || ''
+  c.field = ''
+  c.value = ''
+  if (c.collection) await loadRelated(c.collection)
+}
+
+function onRelatedLocalChange(a, name) {
+  const f = relationFields.value.find((x) => x.name === name)
+  if (f?.relation_target) {
+    a.collection = f.relation_target
+    a.field = ''
+    loadRelated(f.relation_target)
+  }
 }
 
 const condField = (c) => fields.value.find((f) => f.name === c.field)

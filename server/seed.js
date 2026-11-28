@@ -7,8 +7,8 @@ const S = (name, title, type = 'string', extra = {}) => ({ name, title, type, ..
 
 function addField(collection, f, sort) {
   run(
-    `INSERT INTO sys_field (collection_name,name,title,type,required,unique_flag,default_value,options,relation_target,relation_multiple,placeholder,rules,sort)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    `INSERT INTO sys_field (collection_name,name,title,type,required,unique_flag,default_value,options,relation_target,relation_multiple,placeholder,rules,config,sort)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       collection,
       f.name,
@@ -22,6 +22,7 @@ function addField(collection, f, sort) {
       f.relation_multiple ? 1 : 0,
       f.placeholder || '',
       JSON.stringify(f.rules || {}),
+      JSON.stringify(f.config || {}),
       sort
     ]
   )
@@ -49,8 +50,11 @@ export async function ensureSeed() {
         loginSubtitle: '元数据驱动低代码平台',
         loginHeroTitle: '配置出业务系统\n不用等排期',
         loginHeroDesc: '数据建模 · 页面编排 · 联动规则 · 自动化流程 · 三级权限 · 多数据源',
-        loginPoints: ['15 种字段类型，含图片与附件', '可视化联动规则，不用写表达式', '分享链接可设有效期，只读查询'],
+        loginPoints: ['20+ 种字段类型，含自动字段与自动取值', '可视化联动规则，不用写表达式', '跨表自动化与只读分享链接'],
         loginBg: '',
+        loginGlow: true,
+        loginGlowColor: '#3b6cf6',
+        loginGlowOpacity: 35,
         showDemoAccounts: true,
         demoAccounts: [
           { label: '管理员', username: 'admin', password: 'admin123' },
@@ -108,7 +112,9 @@ export async function ensureSeed() {
     S('active', '合作中', 'boolean', { default_value: 'true' }),
     S('signed_at', '首次签约', 'date'),
     S('logo', '客户 LOGO', 'image'),
-    S('remark', '备注', 'text')
+    S('remark', '备注', 'text'),
+    S('created_by', '创建人', 'created_by'),
+    S('updated_at', '更新时间', 'updated_at')
   ]
   customerFields.forEach((f, i) => {
     createPhysicalTableSync('customer')
@@ -140,7 +146,11 @@ export async function ensureSeed() {
     S('sign_date', '签订日期', 'date'),
     S('owner', '负责人', 'string'),
     S('attachments', '合同附件', 'file'),
-    S('remark', '备注', 'text')
+    S('remark', '备注', 'text'),
+    S('customer_level', '客户等级（自动）', 'lookup', {
+      config: { source: 'customer', matchLocal: 'customer_id', matchTarget: 'id', sourceField: 'level' }
+    }),
+    S('created_by', '创建人', 'created_by')
   ]
   contractFields.forEach((f, i) => {
     createPhysicalTableSync('contract')
@@ -183,7 +193,7 @@ export async function ensureSeed() {
     '客户列表',
     'customer',
     JSON.stringify({
-      columns: ['name', 'level', 'industry', 'contact', 'phone', 'amount', 'rating', 'active', 'signed_at'],
+      columns: ['name', 'level', 'industry', 'contact', 'phone', 'amount', 'rating', 'active', 'signed_at', 'created_by', 'updated_at'],
       pageSize: 10,
       orderBy: 'id',
       orderDir: 'desc',
@@ -221,7 +231,7 @@ return { affected: ids.length };`
     '合同台账',
     'contract',
     JSON.stringify({
-      columns: ['title', 'customer_id', 'amount', 'status', 'sign_date', 'owner'],
+      columns: ['title', 'customer_id', 'customer_level', 'amount', 'status', 'sign_date', 'owner', 'created_by'],
       pageSize: 10,
       orderBy: 'id',
       orderDir: 'desc',
@@ -242,7 +252,7 @@ return { affected: ids.length };`
     { name: '常州新程精密', level: 'B', industry: 'auto', contact: '陈磊', phone: '', email: 'chenlei@xincheng.com', amount: 275000, rating: 2, active: false, signed_at: '2022-11-30', remark: '暂停合作，保留档案' },
     { name: '深圳晟辉新能源', level: 'C', industry: 'energy', contact: '刘洋', phone: '13700112233', email: '', amount: 0, rating: 1, active: true, signed_at: '', remark: '潜在客户，待拜访' }
   ]
-  for (const c of customers) await insertRecord('customer', c, { silent: true })
+  for (const c of customers) await insertRecord('customer', c, { silent: true, actor: '系统初始化' })
 
   const ids = all('SELECT id, name FROM t_customer').reduce((m, r) => ({ ...m, [r.name]: r.id }), {})
   const contracts = [
@@ -251,7 +261,7 @@ return { affected: ids.length };`
     { title: '冰箱面板配套合同', customer_id: ids['合肥美菱配套'], amount: 260000, status: 'draft', sign_date: '', owner: '孙楠' },
     { title: '精密结构件试产协议', customer_id: ids['常州新程精密'], amount: 120000, status: 'done', sign_date: '2025-08-09', owner: '孙楠' }
   ]
-  for (const c of contracts) await insertRecord('contract', c, { silent: true })
+  for (const c of contracts) await insertRecord('contract', c, { silent: true, actor: '系统初始化' })
 
   /* ---------------------------- 导出模板 / 自动化 -------------------------- */
   run('INSERT INTO sys_export_template (name,collection_name,config) VALUES (?,?,?)', [
@@ -283,6 +293,27 @@ return { affected: ids.length };`
 await db.update('customer', record.customer_id, { level: 'A' })
 message('客户 #' + record.customer_id + ' 已升级为 A 类')`
       }
+    ])
+  ])
+
+  /* 演示：跨数据表条件 + 跨表更新（合同 → 关联客户） */
+  run('INSERT INTO sys_flow (name,collection_name,event,`condition`,actions,enabled) VALUES (?,?,?,?,?,1)', [
+    'A 类客户合同变更时回写客户',
+    'contract',
+    'updated',
+    JSON.stringify({
+      logic: 'and',
+      conditions: [{ via: 'customer_id', collection: 'customer', field: 'level', op: 'eq', value: 'A' }]
+    }),
+    JSON.stringify([
+      {
+        type: 'updateRelated',
+        localField: 'customer_id',
+        collection: 'customer',
+        field: 'rating',
+        value: 5
+      },
+      { type: 'notify', message: 'A 类客户的合同「{{title}}」有变更，客户评分已置为 5 星' }
     ])
   ])
 
@@ -319,7 +350,9 @@ function createPhysicalTableSync(name) {
   db.exec(`CREATE TABLE IF NOT EXISTS ${quote(tableOf(name))} (
     ${quote('id')} INTEGER PRIMARY KEY AUTOINCREMENT,
     ${quote('created_at')} TEXT DEFAULT (datetime('now','localtime')),
-    ${quote('updated_at')} TEXT
+    ${quote('updated_at')} TEXT,
+    ${quote('created_by')} TEXT,
+    ${quote('updated_by')} TEXT
   )`)
 }
 function addPhysicalColumnSync(name, f) {

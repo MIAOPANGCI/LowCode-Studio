@@ -92,15 +92,24 @@
 
       <div class="rb-line rb-then">
         <span class="rb-word">则</span>
-        <el-select v-model="rule.action" size="small" style="width: 140px">
+        <el-select v-model="rule.action" size="small" style="width: 124px">
           <el-option v-for="a in RULE_ACTIONS" :key="a.value" :label="a.label" :value="a.value" />
         </el-select>
-        <template v-if="rule.action === 'setValue'">
-          <el-select v-model="rule.target" size="small" placeholder="目标字段" style="width: 130px">
-            <el-option v-for="f in valueTargetFields" :key="f.name" :label="f.title" :value="f.name" />
+        <template v-if="ACTION_NEEDS_TARGET.has(rule.action)">
+          <el-select v-model="rule.target" size="small" placeholder="本字段" clearable style="width: 128px">
+            <el-option label="本字段（默认）" value="" />
+            <el-option
+              v-for="f in valueTargetFields"
+              :key="f.name"
+              :label="`${f.title}`"
+              :value="f.name"
+            />
           </el-select>
-          <el-input v-model="rule.value" size="small" placeholder="赋值内容，可用 {{字段名}} 引用" style="flex: 1" />
         </template>
+        <template v-if="rule.action === 'setValue'">
+          <el-input v-model="rule.value" size="small" placeholder="赋值内容，可用 {{字段名}}" style="flex: 1; min-width: 110px" />
+        </template>
+        <span v-if="rule.action === 'clear'" class="tiny muted">命中后把该字段清空</span>
       </div>
     </div>
 
@@ -136,7 +145,7 @@
 
 <script setup>
 import { reactive, computed, watch, nextTick } from 'vue'
-import { OPERATORS, NO_VALUE_OPS, RULE_ACTIONS } from '../utils/rules.js'
+import { OPERATORS, NO_VALUE_OPS, RULE_ACTIONS, ACTION_NEEDS_TARGET } from '../utils/rules.js'
 import { DYNAMIC_DATE_OPTIONS, isDynamicTime } from '../utils/dateExpr.js'
 
 const props = defineProps({

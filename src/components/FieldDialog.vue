@@ -12,7 +12,15 @@
           <el-input v-model="form.title" placeholder="例如：客户名称" />
         </el-form-item>
         <el-form-item label="字段标识" required>
-          <el-input v-model="form.name" placeholder="name" :disabled="isEdit" class="mono" />
+          <el-input
+            v-model="form.name"
+            placeholder="name"
+            :disabled="isEdit || isAuto"
+            class="mono"
+          />
+          <div v-if="isAuto" class="tiny muted" style="margin-top: 4px">
+            系统自动字段固定使用系统列名，不可修改
+          </div>
         </el-form-item>
       </div>
 
@@ -63,6 +71,46 @@
         </div>
       </template>
 
+      <template v-if="form.type === 'lookup'">
+        <div class="type-help" style="margin-bottom: 12px">
+          <div class="th-title"><el-icon><MagicStick /></el-icon>自动取值怎么配</div>
+          <div class="th-desc">
+            先选「来源表」，再指定用本记录的哪个字段去匹配来源表的哪个字段（通常是 id），最后选要取来源表的哪个字段。
+            保存记录时平台会自动查一次并把值写进来，表单里只读。
+          </div>
+        </div>
+        <div class="form-grid">
+          <el-form-item label="来源表" required>
+            <el-select v-model="lookup.source" style="width: 100%" @change="onLookupSource">
+              <el-option v-for="c in collections" :key="c.name" :label="`${c.title}（${c.name}）`" :value="c.name" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="取值字段" required>
+            <el-select v-model="lookup.sourceField" style="width: 100%" placeholder="取来源表的哪个字段">
+              <el-option v-for="f in sourceFields" :key="f.name" :label="f.title" :value="f.name" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <div class="form-grid">
+          <el-form-item label="本记录用于匹配的字段" required>
+            <el-select v-model="lookup.matchLocal" style="width: 100%" placeholder="一般是关联字段">
+              <el-option
+                v-for="f in localFields"
+                :key="f.name"
+                :label="`${f.title}${f.type === 'relation' ? '（关联）' : ''}`"
+                :value="f.name"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="来源表被匹配的字段" required>
+            <el-select v-model="lookup.matchTarget" style="width: 100%" placeholder="一般是 id">
+              <el-option label="id（主键）" value="id" />
+              <el-option v-for="f in sourceFields" :key="f.name" :label="f.title" :value="f.name" />
+            </el-select>
+          </el-form-item>
+        </div>
+      </template>
+
       <template v-if="form.type === 'select' || form.type === 'multiselect'">
         <el-form-item label="选项配置">
           <div style="width: 100%">
@@ -101,14 +149,14 @@
         </el-form-item>
       </div>
 
-      <div class="row" style="gap: 24px; margin: 4px 0 18px">
+      <div v-if="!isAuto" class="row" style="gap: 24px; margin: 4px 0 18px">
         <el-checkbox v-model="form.required">必填字段</el-checkbox>
         <el-checkbox v-model="form.unique_flag" :disabled="['image', 'file', 'json', 'text'].includes(form.type)">
           值唯一
         </el-checkbox>
       </div>
 
-      <el-divider content-position="left">
+      <el-divider v-if="!isAuto" content-position="left">
         <span class="tiny" style="color: var(--text-2)">
           <el-icon style="vertical-align: -2px"><MagicStick /></el-icon> 联动规则
         </span>
@@ -116,7 +164,12 @@
       <div class="tiny muted" style="margin-bottom: 10px">
         不用写代码：选择「当什么情况」→「做什么」。例如：当客户等级等于 A 类重点时，本字段设为必填。
       </div>
-      <RuleBuilder v-model="rulesForm" :fields="allFields" :self-field="{ name: form.name, type: form.type, title: form.title }" />
+      <RuleBuilder
+        v-if="!isAuto"
+        v-model="rulesForm"
+        :fields="allFields"
+        :self-field="{ name: form.name, type: form.type, title: form.title }"
+      />
     </el-form>
 
     <template #footer>
@@ -156,9 +209,13 @@ const blank = () => ({
 })
 const form = reactive(blank())
 const rulesForm = ref({ list: [], visibleWhen: '', requiredWhen: '', disabledWhen: '', computed: '' })
+const lookup = reactive({ source: '', matchLocal: '', matchTarget: 'id', sourceField: '' })
+const sourceFields = ref([])
 
 const isEdit = computed(() => !!props.field?.id)
+const isAuto = computed(() => !!TYPE_MAP[form.type]?.auto)
 const currentType = computed(() => TYPE_MAP[form.type])
+const localFields = computed(() => (props.collection?.fields || []).filter((f) => f.name !== form.name))
 const targetCollections = computed(() => props.collections.filter((c) => c.name !== props.collection?.name))
 const allFields = computed(() => props.collection?.fields || [])
 
@@ -181,6 +238,16 @@ watch(
         relation_target: f.relation_target || '',
         relation_multiple: !!f.relation_multiple
       })
+      if (f.type === 'lookup') {
+        const cfg = f.config || {}
+        Object.assign(lookup, {
+          source: cfg.source || '',
+          matchLocal: cfg.matchLocal || '',
+          matchTarget: cfg.matchTarget || 'id',
+          sourceField: cfg.sourceField || ''
+        })
+        if (cfg.source) loadSourceFields(cfg.source)
+      }
       rulesForm.value = JSON.parse(
         JSON.stringify({
           list: f.rules?.list || [],
@@ -195,6 +262,35 @@ watch(
     }
   }
 )
+
+watch(
+  () => form.type,
+  (t) => {
+    const meta = TYPE_MAP[t]
+    if (meta?.auto) {
+      form.name = t
+      if (!form.title || Object.values(TYPE_MAP).some((x) => x.label === form.title)) form.title = meta.label
+    }
+  }
+)
+
+async function loadSourceFields(name) {
+  if (!name) {
+    sourceFields.value = []
+    return
+  }
+  try {
+    sourceFields.value = await api.fields(name)
+  } catch {
+    sourceFields.value = []
+  }
+}
+
+function onLookupSource(name) {
+  lookup.sourceField = ''
+  lookup.matchTarget = 'id'
+  loadSourceFields(name)
+}
 
 function addOption() {
   const i = form.options.length + 1
@@ -211,7 +307,13 @@ async function save() {
   for (const k of ['visibleWhen', 'requiredWhen', 'disabledWhen', 'computed']) {
     if (r[k] && r[k].trim()) rules[k] = r[k].trim()
   }
-  const payload = { ...form, rules }
+  if (form.type === 'lookup') {
+    if (!lookup.source || !lookup.matchLocal || !lookup.matchTarget || !lookup.sourceField) {
+      return ElMessage.warning('请把自动取值的来源表、匹配字段与取值字段都配上')
+    }
+    form.config = { ...lookup }
+  }
+  const payload = { ...form, rules, config: form.config || {} }
   saving.value = true
   try {
     if (isEdit.value) {

@@ -9,7 +9,8 @@ import {
   get,
   all,
   run as metaRun,
-  driverOf
+  driverOf,
+  isAutoType
 } from './db.js'
 
 const SYSTEM_COLUMNS = ['id', 'created_at', 'updated_at']
@@ -213,6 +214,33 @@ export async function getRecord(collectionName, id) {
 
 /* --------------------------------- 写 ---------------------------------- */
 
+/** 自动取值字段：按条件从关联表取一条记录的字段值 */
+async function resolveLookups(collectionName, fields, data) {
+  for (const f of fields) {
+    if (f.type !== 'lookup') continue
+    const cfg = typeof f.config === 'string' ? parseJSON(f.config, {}) : f.config || {}
+    const { source, matchLocal, matchTarget, sourceField } = cfg
+    if (!source || !matchLocal || !matchTarget || !sourceField) continue
+    const localValue = data[matchLocal]
+    if (localValue === undefined || localValue === null || localValue === '') continue
+    try {
+      const drv = await driverOf(source)
+      const target = await drv.one(
+        `SELECT * FROM ${drv.quote(tableOf(source))} WHERE ${drv.quote(matchTarget)} = ? ${
+          drv.dialect === 'oracle' ? 'FETCH FIRST 1 ROWS ONLY' : 'LIMIT 1'
+        }`,
+        [localValue]
+      )
+      if (target) {
+        const raw = target[sourceField] ?? target[String(sourceField).toUpperCase()]
+        if (raw !== undefined) data[f.name] = raw
+      }
+    } catch (e) {
+      console.warn('[lookup]', f.name, e.message)
+    }
+  }
+}
+
 export async function insertRecord(collectionName, data, options = {}) {
   const fields = getFields(collectionName)
   const drv = await driverOf(collectionName)
@@ -231,14 +259,26 @@ export async function insertRecord(collectionName, data, options = {}) {
     }
   }
 
+  await resolveLookups(collectionName, fields, finalData)
+
   const cols = []
   const holders = []
   const params = []
   for (const f of fields) {
+    if (isAutoType(f.type)) continue
     if (finalData[f.name] === undefined) continue
     cols.push(drv.quote(f.name))
     holders.push('?')
     params.push(toDbValue(f, finalData[f.name]))
+  }
+  const actor = options.actor || ''
+  if (actor) {
+    cols.push(drv.quote('created_by'))
+    holders.push('?')
+    params.push(actor)
+    cols.push(drv.quote('updated_by'))
+    holders.push('?')
+    params.push(actor)
   }
 
   const table = drv.quote(tableOf(collectionName))
@@ -272,12 +312,18 @@ export async function updateRecord(collectionName, id, data, options = {}) {
   const fields = getFields(collectionName)
   const drv = await driverOf(collectionName)
   const before = options.before ?? (await getRecord(collectionName, id))
+  await resolveLookups(collectionName, fields, data)
   const sets = []
   const params = []
   for (const f of fields) {
+    if (isAutoType(f.type)) continue
     if (!Object.prototype.hasOwnProperty.call(data, f.name)) continue
     sets.push(`${drv.quote(f.name)} = ?`)
     params.push(toDbValue(f, data[f.name]))
+  }
+  if (options.actor) {
+    sets.push(`${drv.quote('updated_by')} = ?`)
+    params.push(options.actor)
   }
   if (!sets.length) return before
   await drv.run(

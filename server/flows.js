@@ -1,5 +1,5 @@
 import { all, get, run, parseJSON, getFields } from './db.js'
-import { onRecordEvent, updateRecord } from './data.js'
+import { onRecordEvent, updateRecord, getRecord } from './data.js'
 import { resolveDateExpr } from '../shared/dateExpr.js'
 
 /* -------------------------------------------------------------------------- */
@@ -109,41 +109,63 @@ function compareValues(a, b, op) {
 }
 
 
-export function matchConditions(condition, record = {}) {
+/** 取条件左值：支持「本表字段」与「通过关联字段取目标表字段」 */
+async function conditionValue(c, record) {
+  if (c.via) {
+    const targetId = record?.[c.via]
+    if (targetId === undefined || targetId === null || targetId === '') return undefined
+    if (!c.collection) return undefined
+    try {
+      const related = await getRecord(c.collection, Number(targetId))
+      return related?.[c.field]
+    } catch (e) {
+      console.warn('[flow] 跨表取值失败:', c.collection, targetId, e.message)
+      return undefined
+    }
+  }
+  return record?.[c.field]
+}
+
+function compareOne(op, raw, value) {
+  const v = resolveDateExpr(raw)
+  const target = resolveDateExpr(value)
+  switch (op) {
+    case 'eq':
+      return String(v ?? '') === String(target ?? '')
+    case 'ne':
+      return String(v ?? '') !== String(target ?? '')
+    case 'gt':
+    case 'gte':
+    case 'lt':
+    case 'lte':
+      return compareValues(v, target, op)
+    case 'contains':
+      return String(v ?? '').includes(String(target ?? ''))
+    case 'in':
+      return (Array.isArray(target) ? target : String(target).split(',')).map(String).includes(String(v))
+    case 'empty':
+      return isEmpty(v)
+    case 'notempty':
+      return !isEmpty(v)
+    case 'truthy':
+      return !!v
+    case 'falsy':
+      return !v
+    default:
+      return true
+  }
+}
+
+export async function matchConditions(condition, record = {}) {
   if (!condition) return true
   const list = Array.isArray(condition) ? condition : condition.conditions || []
   if (!list.length) return true
   const logic = (condition.logic || 'and').toLowerCase()
-  const results = list.map((c) => {
-    // 日期类条件支持 {{today}} / {{today-7d}} / {{quarter_start}} / {{next_workday}} 等动态时间
-    const v = resolveDateExpr(record[c.field])
-    const target = resolveDateExpr(c.value)
-    switch (c.op) {
-      case 'eq':
-        return String(v ?? '') === String(target ?? '')
-      case 'ne':
-        return String(v ?? '') !== String(target ?? '')
-      case 'gt':
-      case 'gte':
-      case 'lt':
-      case 'lte':
-        return compareValues(v, target, c.op)
-      case 'contains':
-        return String(v ?? '').includes(String(target ?? ''))
-      case 'in':
-        return (Array.isArray(target) ? target : String(target).split(',')).map(String).includes(String(v))
-      case 'empty':
-        return isEmpty(v)
-      case 'notempty':
-        return !isEmpty(v)
-      case 'truthy':
-        return !!v
-      case 'falsy':
-        return !v
-      default:
-        return true
-    }
-  })
+  const results = []
+  for (const c of list) {
+    const raw = await conditionValue(c, record)
+    results.push(compareOne(c.op, raw, c.value))
+  }
   return logic === 'or' ? results.some(Boolean) : results.every(Boolean)
 }
 
@@ -172,6 +194,19 @@ async function executeActions(flow, record) {
       const patch = { [action.field]: interpolate(action.value, record) }
       await updateRecord(flow.collection_name, record.id, patch, { silent: true })
       outputs.push(`更新字段 ${action.field} = ${JSON.stringify(patch[action.field])}`)
+    } else if (type === 'updateRelated') {
+      const targetId = record?.[action.localField]
+      if (targetId === undefined || targetId === null || targetId === '') {
+        outputs.push('跳过更新关联表：触发记录没有关联值')
+        continue
+      }
+      if (!action.collection || !action.field) {
+        outputs.push('跳过更新关联表：未配置目标表或字段')
+        continue
+      }
+      const patch = { [action.field]: interpolate(action.value, record) }
+      await updateRecord(action.collection, Number(targetId), patch, { silent: true })
+      outputs.push(`更新 ${action.collection}#${targetId} 的 ${action.field} = ${JSON.stringify(patch[action.field])}`)
     } else if (type === 'script') {
       const { runInNewContext } = await import('node:vm')
       const messages = []
@@ -217,7 +252,7 @@ export async function runFlow(flow, record = null, { manual = false } = {}) {
   if (!flow) throw new Error('流程不存在')
   try {
     // 有具体记录时一定校验条件（含手动测试运行），无记录（定时任务）时无法判断则直接执行
-    if (record && !matchConditions(flow.condition, record)) {
+    if (record && !(await matchConditions(flow.condition, record))) {
       return { skipped: true, message: '条件不满足，已跳过' }
     }
     const message = await executeActions(flow, record)

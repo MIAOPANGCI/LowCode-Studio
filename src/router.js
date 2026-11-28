@@ -21,7 +21,7 @@ const router = createRouter({
 
 router.beforeEach((to) => {
   if (to.meta.public) {
-    if (to.name === 'login' && auth.token) return { path: '/' }
+    if (to.name === 'login' && auth.token && to.query.preview !== '1') return { path: '/' }
     return true
   }
   if (!auth.token) return { path: '/login', query: { redirect: to.fullPath } }

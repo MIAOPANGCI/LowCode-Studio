@@ -48,6 +48,12 @@
             <el-option v-for="o in relationOptions[f.name] || []" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
 
+          <!-- 自动取值：只读展示，保存时由服务端按条件重算 -->
+          <div v-else-if="f.type === 'lookup'" style="width: 100%">
+            <el-input :model-value="displayLookup(f)" disabled placeholder="保存后自动带出" />
+            <div class="tiny muted" style="margin-top: 2px">由关联记录自动带出，不需要手填</div>
+          </div>
+
           <!-- 日期 -->
           <el-date-picker
             v-else-if="f.type === 'date' || f.type === 'datetime'"
@@ -89,6 +95,16 @@
           <!-- 附件 -->
           <FileUploader v-else-if="f.type === 'file'" v-model="form[f.name]" type="file" :max-mb="8" />
 
+          <!-- 自动取值：只读，由平台按条件填充 -->
+          <el-input
+            v-else-if="f.type === 'lookup'"
+            v-model="form[f.name]"
+            disabled
+            :placeholder="`自动从「${lookupSourceTitle(f)}」带入`"
+          >
+            <template #append>自动</template>
+          </el-input>
+
           <!-- 多行文本 / JSON -->
           <el-input
             v-else-if="f.type === 'text' || f.type === 'json'"
@@ -118,7 +134,8 @@
 
 <script setup>
 import { ref, reactive, computed, watch, onMounted, nextTick } from 'vue'
-import { fieldState, evalExpr } from '../utils/rules.js'
+import { computeFieldStates, evalExpr } from '../utils/rules.js'
+import { TYPE_MAP } from '../utils/fieldTypes.js'
 import api from '../api.js'
 import FileUploader from './FileUploader.vue'
 
@@ -197,6 +214,7 @@ watch(
   form,
   () => {
     if (syncing) return
+    syncLookups()
     applyRules()
     emit('update:modelValue', { ...form })
     emit('change', { ...form })
@@ -204,29 +222,76 @@ watch(
   { deep: true }
 )
 
-/** 执行「自动赋值」与 computed 表达式 */
+/** 执行「自动赋值 / 清空」与 computed 表达式 */
 function applyRules() {
+  const { assignments } = computedStates.value
+  for (const a of assignments) {
+    const target = props.fields.find((x) => x.name === a.field)
+    if (!target) continue
+    const val = a.blank ? blankOf(target) : coerce(target, interpolate(a.value, form))
+    if (!same(form[a.field], val)) {
+      syncing = true
+      form[a.field] = val
+      syncing = false
+    }
+  }
   for (const f of props.fields) {
-    const { assignments } = fieldState(f, form)
-    for (const a of assignments) {
-      const target = props.fields.find((x) => x.name === a.field)
-      if (!target) continue
-      const val = coerce(target, interpolate(a.value, form))
-      if (!same(form[a.field], val)) {
-        syncing = true
-        form[a.field] = val
-        syncing = false
-      }
-    }
     const expr = f.rules?.computed
-    if (expr) {
-      const val = coerce(f, evalExpr(expr, { ...form }))
-      if (val !== undefined && !same(form[f.name], val)) {
-        syncing = true
-        form[f.name] = val
-        syncing = false
+    if (!expr) continue
+    const val = coerce(f, evalExpr(expr, { ...form }))
+    if (val !== undefined && !same(form[f.name], val)) {
+      syncing = true
+      form[f.name] = val
+      syncing = false
+    }
+  }
+}
+
+/* --------------------------- 自动取值字段联动 --------------------------- */
+const lookupCache = {}
+let lookupBusy = false
+
+const lookupSourceTitle = (f) => {
+  const cfg = f.config || {}
+  return cfg.source || '关联表'
+}
+
+async function syncLookups() {
+  if (lookupBusy) return
+  const jobs = props.fields.filter((f) => {
+    if (f.type !== 'lookup') return false
+    const cfg = f.config || {}
+    if (!cfg.source || !cfg.matchLocal || !cfg.matchTarget || !cfg.sourceField) return false
+    const key = form[cfg.matchLocal]
+    if (key === undefined || key === null || key === '') return false
+    const stamp = `${cfg.source}|${cfg.matchTarget}|${cfg.sourceField}|${key}`
+    if (lookupCache[f.name] === stamp) return false
+    lookupCache[f.name] = stamp
+    return true
+  })
+  if (!jobs.length) return
+  lookupBusy = true
+  try {
+    for (const f of jobs) {
+      const cfg = f.config || {}
+      try {
+        const res = await api.listData(cfg.source, {
+          page: 1,
+          pageSize: 1,
+          filter: { [cfg.matchTarget]: form[cfg.matchLocal] }
+        })
+        const val = res.rows?.[0]?.[cfg.sourceField]
+        if (val !== undefined && !same(form[f.name], val)) {
+          syncing = true
+          form[f.name] = val
+          syncing = false
+        }
+      } catch {
+        /* 取不到就保持原值 */
       }
     }
+  } finally {
+    lookupBusy = false
   }
 }
 
@@ -243,13 +308,19 @@ function coerce(f, v) {
   return v
 }
 
-const states = computed(() => {
-  const out = {}
-  for (const f of props.fields) out[f.name] = fieldState(f, form)
-  return out
-})
+const computedStates = computed(() => computeFieldStates(props.fields, form))
+const states = computed(() => computedStates.value.states)
 
-const visibleFields = computed(() => props.fields.filter((f) => states.value[f.name]?.visible))
+/** 系统自动字段不进入表单；再看联动显隐 */
+function displayLookup(f) {
+  const v = form[f.name]
+  if (v === null || v === undefined || v === '') return ''
+  return String(v)
+}
+
+const visibleFields = computed(() =>
+  props.fields.filter((f) => !TYPE_MAP[f.type]?.auto && states.value[f.name]?.visible)
+)
 
 const rules = computed(() => {
   const out = {}
@@ -287,6 +358,7 @@ onMounted(async () => {
     }
   }
   applyRules()
+  syncLookups()
 })
 
 defineExpose({
