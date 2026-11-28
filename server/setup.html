@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>初始化服务地址 · LowCode Studio</title>
+  <style>
+    :root {
+      --bg: #0e1320; --panel: #151b28; --panel2: #1a2130; --line: #262f40;
+      --text: #e6ebf5; --text2: #a7b2c6; --text3: #6f7b90; --accent: #3b6cf6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(1200px 600px at 15% 0%, #17233d 0%, var(--bg) 55%);
+      color: var(--text); font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      padding: 32px 16px;
+    }
+    .card {
+      width: 100%; max-width: 620px; background: var(--panel); border: 1px solid var(--line);
+      border-radius: 16px; padding: 28px 30px 24px; box-shadow: 0 24px 60px -30px rgba(0,0,0,.9);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+    .mark {
+      width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+      background: linear-gradient(135deg, #3b6cf6, #6f8bff); font-weight: 700;
+    }
+    h1 { font-size: 19px; margin: 0; }
+    .sub { color: var(--text2); font-size: 12.5px; margin: 4px 0 0; line-height: 1.7; }
+    .step {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: #9db2d6;
+      background: #16213a; border: 1px solid #2b3c5e; padding: 3px 9px; border-radius: 20px; margin-bottom: 14px;
+    }
+    .label { font-size: 12.5px; color: var(--text2); margin: 18px 0 8px; display: flex; justify-content: space-between; }
+    .opts { display: grid; gap: 8px; }
+    .opt {
+      display: flex; align-items: center; gap: 10px; padding: 11px 13px; border-radius: 10px;
+      border: 1px solid var(--line); background: var(--panel2); cursor: pointer; transition: .15s;
+    }
+    .opt:hover { border-color: #33405a; }
+    .opt.on { border-color: var(--accent); background: #16203a; }
+    .opt input { accent-color: var(--accent); }
+    .opt .ip { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+    .opt .tag { font-size: 11px; color: var(--text3); }
+    .row { display: flex; gap: 10px; align-items: flex-end; }
+    input[type=number] {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+      background: var(--panel2); color: var(--text); font-size: 14px; outline: none;
+    }
+    input[type=number]:focus { border-color: var(--accent); }
+    .hint { font-size: 11.5px; color: var(--text3); margin-top: 8px; line-height: 1.7; }
+    button {
+      margin-top: 22px; width: 100%; padding: 12px; border: 0; border-radius: 10px; cursor: pointer;
+      background: linear-gradient(135deg, #3b6cf6, #5b82ff); color: #fff; font-size: 14px; font-weight: 600;
+    }
+    button:disabled { opacity: .6; cursor: default; }
+    .err { margin-top: 12px; color: #ff9aa2; font-size: 12.5px; display: none; }
+    .done { display: none; }
+    .done .urls { margin: 14px 0; display: grid; gap: 8px; }
+    .done .urls a {
+      display: block; padding: 10px 12px; border-radius: 9px; background: var(--panel2);
+      border: 1px solid var(--line); color: #9ecbff; text-decoration: none;
+      font-family: ui-monospace, Consolas, monospace; font-size: 13px;
+    }
+    .done .urls a:hover { border-color: var(--accent); }
+    .notice {
+      display: none; margin-top: 14px; font-size: 12.5px; line-height: 1.7; color: #ffc98a;
+      background: #2e2214; border: 1px solid #5a3f1e; border-radius: 10px; padding: 10px 12px;
+    }
+    .warn {
+      margin-top: 18px; font-size: 11.5px; line-height: 1.8; color: #d8c48a;
+      background: #2a2416; border: 1px solid #4a3f22; border-radius: 10px; padding: 10px 12px;
+    }
+    .foot { margin-top: 18px; font-size: 11px; color: var(--text3); text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="brand">
+      <div class="mark">L</div>
+      <div>
+        <h1>初始化服务地址</h1>
+        <div class="sub">第一次启动需要确定监听地址与端口，之后可在「系统设置 → 服务地址」修改。</div>
+      </div>
+    </div>
+
+    <div class="step">首次启动向导</div>
+
+    <div id="form">
+      <div class="notice" id="notice"></div>
+      <div class="label"><span>监听地址</span><span id="ifCount"></span></div>
+      <div class="opts" id="opts"></div>
+
+      <div class="label"><span>端口</span><span>建议 1024–65535</span></div>
+      <input type="number" id="port" min="1" max="65535" value="3001" />
+
+      <div class="hint">
+        「所有网卡」= 局域网内其他电脑也能访问；只选某个 IP = 仅该网卡可访问。<br />
+        端口被占用时会提示，换一个即可。
+      </div>
+
+      <button id="submit">保存并启动服务</button>
+      <div class="err" id="err"></div>
+
+      <div class="warn">
+        提示：启动后请用 <b>admin / admin123</b> 登录并立即修改密码；若开放到局域网，建议放在可信网段内。
+      </div>
+    </div>
+
+    <div class="done" id="done">
+      <div class="sub" id="doneMsg"></div>
+      <div class="urls" id="urls"></div>
+      <div class="hint">服务已切换到新地址，当前页面将在 <b id="count">5</b> 秒后自动跳转。</div>
+      <button id="go">立即前往</button>
+    </div>
+
+    <div class="foot">LowCode Studio <span id="ver"></span></div>
+  </div>
+
+  <script>
+    let info = null
+    let chosen = '0.0.0.0'
+    const $ = (id) => document.getElementById(id)
+
+    function render() {
+      const box = $('opts')
+      box.innerHTML = ''
+      const all = document.createElement('label')
+      all.className = 'opt' + (chosen === '0.0.0.0' ? ' on' : '')
+      all.innerHTML = '<input type="radio" name="host" value="0.0.0.0" ' +
+        (chosen === '0.0.0.0' ? 'checked' : '') + ' /><div><div class="ip">0.0.0.0</div>' +
+        '<div class="tag">所有网卡 · 局域网可访问</div></div>'
+      box.appendChild(all)
+
+      for (const it of info.interfaces) {
+        const el = document.createElement('label')
+        el.className = 'opt' + (chosen === it.address ? ' on' : '')
+        el.innerHTML = '<input type="radio" name="host" value="' + it.address + '" ' +
+          (chosen === it.address ? 'checked' : '') + ' /><div><div class="ip">' + it.address +
+          '</div><div class="tag">' + it.name + ' · 仅此网卡</div></div>'
+        box.appendChild(el)
+      }
+      $('ifCount').textContent = info.interfaces.length + ' 个网卡'
+      box.querySelectorAll('input[name=host]').forEach((r) => {
+        r.addEventListener('change', () => {
+          chosen = r.value
+          box.querySelectorAll('.opt').forEach((o) => o.classList.remove('on'))
+          r.closest('.opt').classList.add('on')
+        })
+      })
+    }
+
+    async function boot() {
+      try {
+        const res = await fetch('/api/setup/info')
+        info = await res.json()
+        if (!res.ok) throw new Error(info.error || '无法读取服务信息')
+        $('ver').textContent = 'v' + (info.version || '')
+        chosen = '0.0.0.0'
+        const running = info.running || {}
+        if (info.occupied && running.port) {
+          // 配置的端口被其他程序占用时，当前是临时端口，默认就用它
+          $('port').value = running.port
+          $('notice').style.display = 'block'
+          $('notice').innerHTML =
+            '端口 <b>' + info.port + '</b> 已被其他程序占用，服务暂时跑在 <b>' + running.port +
+            '</b>。可以直接用这个端口完成初始化，或先关掉占用端口的程序再填 ' + info.port + '。'
+        } else {
+          $('port').value = info.port || 3001
+        }
+        render()
+      } catch (e) {
+        $('err').style.display = 'block'
+        $('err').textContent = '读取配置失败：' + e.message
+      }
+    }
+
+    $('submit').addEventListener('click', async () => {
+      const port = Number($('port').value)
+      const err = $('err')
+      err.style.display = 'none'
+      if (!port || port < 1 || port > 65535) {
+        err.style.display = 'block'
+        err.textContent = '端口需在 1–65535 之间'
+        return
+      }
+      $('submit').disabled = true
+      $('submit').textContent = '正在启动…'
+      try {
+        const res = await fetch('/api/setup/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ host: chosen, port })
+        })
+        const data = await res.json()
+        if (!res.ok) throw new Error(data.error || '保存失败')
+        $('form').style.display = 'none'
+        $('done').style.display = 'block'
+        $('doneMsg').textContent = '服务已监听 ' + data.host + ':' + data.port
+        const box = $('urls')
+        box.innerHTML = ''
+        data.urls.forEach((u) => {
+          const a = document.createElement('a')
+          a.href = u
+          a.textContent = u
+          box.appendChild(a)
+        })
+        let left = 5
+        const target = data.urls[0]
+        $('go').addEventListener('click', () => (location.href = target))
+        const t = setInterval(() => {
+          left -= 1
+          $('count').textContent = String(Math.max(left, 0))
+          if (left <= 0) {
+            clearInterval(t)
+            location.href = target
+          }
+        }, 1000)
+      } catch (e) {
+        err.style.display = 'block'
+        err.textContent = e.message
+        $('submit').disabled = false
+        $('submit').textContent = '保存并启动服务'
+      }
+    })
+
+    boot()
+  </script>
+</body>
+</html>

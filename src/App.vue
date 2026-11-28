@@ -49,6 +49,9 @@
           <router-link to="/users" class="nav-item" :class="{ active: route.name === 'users' }">
             <el-icon><UserFilled /></el-icon> 用户与权限
           </router-link>
+          <router-link to="/logs" class="nav-item" :class="{ active: route.name === 'logs' }">
+            <el-icon><Tickets /></el-icon> 操作日志
+          </router-link>
           <router-link to="/settings" class="nav-item" :class="{ active: route.name === 'settings' }">
             <el-icon><Setting /></el-icon> 系统设置
           </router-link>

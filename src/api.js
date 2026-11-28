@@ -147,6 +147,16 @@ export const api = {
   checkUpdate: () => request('/api/system/check-update'),
   applyUpdate: () => request('/api/system/update', { method: 'POST' }),
 
+  /* 操作日志 */
+  operationLogs: (params = {}) => request(`/api/logs/operations?${qs(params)}`),
+  operationSummary: () => request('/api/logs/operations/summary'),
+  operationExportUrl: (params = {}) => `/api/logs/operations/export?${qs({ ...params, token: auth.token })}`,
+  clearOperationLogs: (before) => request(`/api/logs/operations${before ? `?before=${before}` : ''}`, { method: 'DELETE' }),
+
+  /* 服务地址 */
+  serverConfig: () => request('/api/server/config'),
+  saveServerConfig: (body) => request('/api/server/config', { method: 'PUT', body }),
+
   /* 数据源 */
   datasources: () => request('/api/datasources'),
   createDatasource: (body) => request('/api/datasources', { method: 'POST', body }),

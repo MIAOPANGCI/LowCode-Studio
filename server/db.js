@@ -143,6 +143,24 @@ CREATE TABLE IF NOT EXISTS sys_flow_log (
   created_at TEXT DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS sys_operation_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id     INTEGER,
+  username    TEXT DEFAULT '',
+  name        TEXT DEFAULT '',
+  role        TEXT DEFAULT '',
+  ip          TEXT DEFAULT '',
+  method      TEXT DEFAULT '',
+  path        TEXT DEFAULT '',
+  summary     TEXT DEFAULT '',
+  status      INTEGER DEFAULT 200,
+  duration_ms INTEGER DEFAULT 0,
+  ua          TEXT DEFAULT '',
+  created_at  TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_oplog_time ON sys_operation_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_oplog_user ON sys_operation_log(username);
+
 CREATE TABLE IF NOT EXISTS sys_version (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   version    TEXT,

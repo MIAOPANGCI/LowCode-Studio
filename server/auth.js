@@ -32,11 +32,12 @@ export const MENU_LABEL = {
   designer: '页面设计',
   flows: '自动化流程',
   users: '用户与权限',
+  logs: '操作日志',
   settings: '系统设置'
 }
 
 export const FULL_PERMS = {
-  menus: ['dashboard', 'modeling', 'designer', 'flows', 'users', 'settings'],
+  menus: ['dashboard', 'modeling', 'designer', 'flows', 'users', 'logs', 'settings'],
   canDesign: true,
   canWrite: true,
   canExport: true,

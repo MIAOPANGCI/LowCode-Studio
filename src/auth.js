@@ -35,7 +35,7 @@ export const canExport = () => isAdmin() || !!auth.user?.perms?.canExport
 export const isLogged = () => !!auth.token
 export const allowedMenus = () =>
   isAdmin()
-    ? ['dashboard', 'modeling', 'designer', 'flows', 'users', 'settings']
+    ? ['dashboard', 'modeling', 'designer', 'flows', 'users', 'logs', 'settings']
     : auth.user?.perms?.menus || ['dashboard']
 export const hasMenu = (key) => allowedMenus().includes(key)
 

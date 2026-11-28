@@ -11,6 +11,7 @@ const routes = [
   { path: '/app/:id', name: 'runtime', component: () => import('./views/Runtime.vue'), meta: { title: '应用运行时' } },
   { path: '/flows', name: 'flows', component: () => import('./views/Flows.vue'), meta: { title: '自动化流程' } },
   { path: '/users', name: 'users', component: () => import('./views/Users.vue'), meta: { title: '用户与权限', admin: true } },
+  { path: '/logs', name: 'logs', component: () => import('./views/Logs.vue'), meta: { title: '操作日志', admin: true } },
   { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue'), meta: { title: '系统设置', admin: true } }
 ]
 

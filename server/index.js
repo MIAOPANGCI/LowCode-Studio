@@ -85,6 +85,25 @@ import {
 } from './flows.js'
 import { testConnection } from './drivers.js'
 import { ensureSeed } from './seed.js'
+import {
+  readServerConfig,
+  writeServerConfig,
+  listInterfaces,
+  checkPort,
+  accessUrls,
+  isPrivateIp,
+  isLoopback,
+  promptServerConfig,
+  DEFAULT_SERVER
+} from './config.js'
+import {
+  operationLogger,
+  recordOperation,
+  clientIp,
+  listOperationLogs,
+  clearOperationLogs,
+  operationSummary
+} from './logs.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'))
@@ -93,6 +112,15 @@ if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true })
 
 const app = express()
 app.use(express.json({ limit: '20mb' }))
+
+/* 未完成初始化时，只放行向导与健康检查，避免半配置状态被人使用 */
+app.use((req, res, next) => {
+  if (isServerConfigured()) return next()
+  const p = req.path
+  if (!p.startsWith('/api/')) return next()
+  if (p.startsWith('/api/setup') || p === '/api/health' || p.startsWith('/api/public/')) return next()
+  res.status(503).json({ error: '服务尚未完成初始化，请先打开 /setup 设置监听地址与端口' })
+})
 
 const wrap = (fn) => (req, res) => {
   try {
@@ -188,18 +216,42 @@ app.get('/api/health', (req, res) => res.json({ ok: true, version: pkg.version, 
 app.get('/api/public/settings', wrap(() => getSettings()))
 app.get('/api/public/roles', wrap(() => ROLES))
 
-app.post('/api/auth/login', wrap((req) => {
+app.post('/api/auth/login', (req, res) => {
+  const started = Date.now()
   const { username, password } = req.body || {}
-  const user = findUser(String(username || '').trim())
-  assert(user, '用户名或密码错误', 401)
-  assert(user.status, '账号已被禁用，请联系管理员', 403)
-  assert(verifyPassword(password || '', user.password), '用户名或密码错误', 401)
-  run("UPDATE sys_user SET last_login = datetime('now','localtime') WHERE id = ?", [user.id])
-  return {
-    token: signToken({ uid: user.id, role: user.role, name: user.name }),
-    user: publicUser(user),
-    menus: allowedMenus(user)
+  const name = String(username || '').trim()
+  const log = (user, status, summary) =>
+    recordOperation({
+      req,
+      user,
+      status,
+      durationMs: Date.now() - started,
+      summary: summary || '登录系统'
+    })
+
+  try {
+    const user = findUser(name)
+    assert(user, '用户名或密码错误', 401)
+    assert(user.status, '账号已被禁用，请联系管理员', 403)
+    assert(verifyPassword(password || '', user.password), '用户名或密码错误', 401)
+    run("UPDATE sys_user SET last_login = datetime('now','localtime') WHERE id = ?", [user.id])
+    log(user, 200, `登录系统（${user.name || user.username}）`)
+    res.json({
+      token: signToken({ uid: user.id, role: user.role, name: user.name }),
+      user: publicUser(user),
+      menus: allowedMenus(user)
+    })
+  } catch (e) {
+    // 账号不存在时也留痕，便于排查撞库
+    const user = findUser(name)
+    log(user || { username: name, name: '' }, e.status || 400, `登录失败（${name || '空用户名'}）`)
+    fail(res, e)
   }
+})
+
+app.post('/api/auth/logout', wrap((req) => {
+  recordOperation({ req, user: req.user, status: 200, durationMs: 0, summary: '退出登录' })
+  return { ok: true }
 }))
 
 /* 分享：只读页面 */
@@ -289,9 +341,172 @@ app.get('/api/share/:token/export/:name', wrap(async (req, res) => {
 }))
 
 /* -------------------------------------------------------------------------- */
+/*  首次启动：设置监听地址与端口                                               */
+/* -------------------------------------------------------------------------- */
+let serverConfigured = readServerConfig().configured
+const isServerConfigured = () => serverConfigured
+/** 当前真正在监听的地址，用于判断「端口被占用」是不是自己占的 */
+let currentBind = { host: '', port: 0 }
+const isSameBind = (host, port) =>
+  currentBind.port === Number(port) && String(currentBind.host) === String(host)
+let httpServer = null
+let rebinding = false
+
+function setupHtml() {
+  return path.join(__dirname, 'setup.html')
+}
+
+/** 首次设置只允许内网/本机访问，避免公网被人抢占初始化 */
+function setupAllowed(req) {
+  const ip = clientIp(req)
+  return isPrivateIp(ip) || isLoopback(ip)
+}
+
+app.get('/api/setup/info', (req, res) => {
+  if (!setupAllowed(req)) return res.status(403).json({ error: '仅允许在本机或内网完成初始化' })
+  const cfg = readServerConfig()
+  res.json({
+    configured: cfg.configured,
+    host: cfg.host,
+    port: cfg.port,
+    version: pkg.version,
+    platform: process.platform,
+    interfaces: listInterfaces(),
+    clientIp: clientIp(req),
+    running: { host: currentBind.host, port: currentBind.port },
+    occupied: currentBind.port !== cfg.port
+  })
+})
+
+app.post('/api/setup/apply', wrap(async (req, res) => {
+  if (!setupAllowed(req)) {
+    const e = new Error('仅允许在本机或内网完成初始化')
+    e.status = 403
+    throw e
+  }
+  const cfg = readServerConfig()
+  if (cfg.configured) {
+    const e = new Error('服务已完成初始化，请用管理员账号在「系统设置 → 服务地址」修改')
+    e.status = 403
+    throw e
+  }
+  const host = String(req.body?.host || '0.0.0.0')
+  const port = Number(req.body?.port)
+  const allowedHosts = ['0.0.0.0', ...listInterfaces().map((i) => i.address)]
+  assert(allowedHosts.includes(host), '监听地址必须是本机网卡之一')
+  assert(Number.isInteger(port) && port >= 1 && port <= 65535, '端口需在 1–65535 之间')
+
+  const same = isSameBind(host, port)
+  if (!same) {
+    const free = await checkPort(host, port)
+    assert(free.ok, `无法监听 ${host}:${port} —— ${free.message}`)
+  }
+
+  const saved = writeServerConfig({ host, port })
+  serverConfigured = true
+  const urls = accessUrls(saved.host, saved.port)
+  // 先把响应发回去，再切换监听，页面能看到结果
+  res.json({ ok: true, host: saved.host, port: saved.port, urls, switched: !same })
+  if (!same) setTimeout(() => rebind(saved.host, saved.port), 900)
+}))
+
+/** 已登录管理员随时可改（改完立即切换监听） */
+app.get('/api/server/config', authRequired, requireAdmin, wrap(() => {
+  const cfg = readServerConfig()
+  return {
+    host: cfg.host,
+    port: cfg.port,
+    updatedAt: cfg.updatedAt,
+    interfaces: listInterfaces(),
+    urls: accessUrls(cfg.host, cfg.port),
+    running: { host: currentBind.host, port: currentBind.port },
+    mismatch: currentBind.port !== cfg.port
+  }
+}))
+
+app.put('/api/server/config', authRequired, requireAdmin, wrap(async (req, res) => {
+  const cfg = readServerConfig()
+  const host = String(req.body?.host || cfg.host)
+  const port = Number(req.body?.port || cfg.port)
+  const allowedHosts = ['0.0.0.0', ...listInterfaces().map((i) => i.address)]
+  assert(allowedHosts.includes(host), '监听地址必须是本机网卡之一')
+  assert(Number.isInteger(port) && port >= 1 && port <= 65535, '端口需在 1–65535 之间')
+  const same = isSameBind(host, port)
+  if (host !== cfg.host || port !== cfg.port) {
+    if (!same) {
+      const free = await checkPort(host, port)
+      assert(free.ok, `无法监听 ${host}:${port} —— ${free.message}`)
+    }
+  }
+  const saved = writeServerConfig({ host, port })
+  recordOperation({
+    req,
+    user: req.user,
+    status: 200,
+    durationMs: 0,
+    summary: `修改服务地址为 ${saved.host}:${saved.port}`
+  })
+  const urls = accessUrls(saved.host, saved.port)
+  res.json({ ok: true, host: saved.host, port: saved.port, urls, switched: host !== cfg.host || port !== cfg.port })
+  if (host !== cfg.host || port !== cfg.port) setTimeout(() => rebind(saved.host, saved.port), 700)
+}))
+
+/* 首次启动时，所有页面都导向初始化向导 */
+app.get(/^\/(?!api|uploads|setup).*/, (req, res, next) => {
+  if (serverConfigured) return next()
+  res.sendFile(setupHtml())
+})
+app.get('/setup', (req, res) => {
+  if (serverConfigured) return res.redirect('/')
+  res.sendFile(setupHtml())
+})
+
+/* -------------------------------------------------------------------------- */
 /*  以下接口都需要登录                                                         */
 /* -------------------------------------------------------------------------- */
 app.use('/api', authRequired)
+// 注意：挂在 app 上而不是 '/api' 上，否则 req.path 会被去掉挂载前缀，判断不到 /api
+app.use(operationLogger)
+
+/* -------------------------------- 操作日志 -------------------------------- */
+app.get('/api/logs/operations', requireAdmin, wrap((req) =>
+  listOperationLogs({
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+    username: req.query.username || '',
+    ip: req.query.ip || '',
+    method: req.query.method || '',
+    q: req.query.q || '',
+    from: req.query.from || '',
+    to: req.query.to || ''
+  })
+))
+
+app.get('/api/logs/operations/summary', requireAdmin, wrap(() => operationSummary()))
+
+app.get('/api/logs/operations/export', requireAdmin, wrap((req, res) => {
+  const { rows } = listOperationLogs({ ...req.query, page: 1, pageSize: 200 })
+  const head = ['时间', '账户', '姓名', '角色', 'IP', '方式', '操作', '路径', '状态码', '耗时(ms)']
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const csv = [head.join(',')]
+    .concat(
+      rows.map((r) =>
+        [r.created_at, r.username, r.name, r.role, r.ip, r.method, r.summary, r.path, r.status, r.duration_ms]
+          .map(esc)
+          .join(',')
+      )
+    )
+    .join('\n')
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+  res.setHeader('Content-Disposition', 'attachment; filename="operation-log.csv"')
+  res.send('\ufeff' + csv)
+}))
+
+app.delete('/api/logs/operations', requireAdmin, wrap((req) => {
+  clearOperationLogs(req.query.before)
+  recordOperation({ req, user: req.user, status: 200, durationMs: 0, summary: '清空操作日志' })
+  return { ok: true }
+}))
 
 app.get('/api/auth/me', wrap((req) => ({
   user: req.user,
@@ -1079,7 +1294,132 @@ for (const c of all('SELECT name FROM sys_collection')) {
 
 startScheduler()
 
-const PORT = process.env.PORT || 3001
-app.listen(PORT, () => console.log(`[server] http://localhost:${PORT}`))
+/** 尝试监听一次，失败直接抛出（EADDRINUSE 表示端口被占） */
+function tryListen(host, port) {
+  return new Promise((resolve, reject) => {
+    const srv = app.listen(port, host)
+    srv.once('listening', () => resolve(srv))
+    srv.once('error', (e) => {
+      srv.removeAllListeners()
+      try {
+        srv.close()
+      } catch {}
+      reject(e)
+    })
+  })
+}
+
+/**
+ * 端口被占用时自动往后找可用端口（3001 → 3002 → …，最多 20 个），
+ * 全都不行就让系统随机分配，保证一定能起来，再让用户在界面里改端口。
+ */
+async function listenWithFallback(host, wantPort, tries = 20) {
+  const startPort = Number(wantPort) || DEFAULT_SERVER.port
+  for (let i = 0; i < tries; i++) {
+    const port = startPort + i
+    if (port > 65535) break
+    try {
+      const srv = await tryListen(host, port)
+      return { srv, port, fallback: port !== startPort, startPort }
+    } catch (e) {
+      if (e.code !== 'EADDRINUSE') throw e
+      console.warn(`[server] 端口 ${port} 已被占用，尝试 ${port + 1} …`)
+    }
+  }
+  const srv = await tryListen(host, 0)
+  return { srv, port: srv.address().port, fallback: true, startPort }
+}
+
+function logFallback(running, host) {
+  const urls = accessUrls(host, running.port)
+  console.warn('')
+  console.warn(`  ⚠ 端口 ${running.startPort} 已被其他程序占用，服务临时跑在 ${running.port}`)
+  for (const u of urls) console.warn(`  可用地址：${u}`)
+  if (serverConfigured) {
+    console.warn('  请打开「系统设置 → 服务地址」改成可用端口，或关掉占用该端口的程序后重启')
+  } else {
+    console.warn(`  请打开 ${urls[0]}/setup 完成初始化，端口可以直接填 ${running.port}`)
+  }
+  console.warn('')
+}
+
+/** 切换监听：先关旧的，再按新地址起；新地址起不来就退回原地址，避免服务变砖 */
+let rebindChain = Promise.resolve()
+function rebind(host, port) {
+  rebindChain = rebindChain.then(async () => {
+    const prev = { ...currentBind }
+    console.log(`[server] 切换监听 ${prev.host}:${prev.port} → ${host}:${port}`)
+    if (httpServer) {
+      await new Promise((resolve) => {
+        const done = () => resolve()
+        const timer = setTimeout(done, 2000)
+        httpServer.close(() => {
+          clearTimeout(timer)
+          done()
+        })
+        // 长连接会拖住 close，主动掐掉
+        httpServer.closeAllConnections?.()
+      })
+    }
+    try {
+      httpServer = await tryListen(host, port)
+      currentBind = { host, port: Number(port) }
+      for (const u of accessUrls(host, port)) console.log(`[server] 可访问 ${u}`)
+    } catch (e) {
+      console.error(`[server] 切换到 ${host}:${port} 失败：${e.message}`)
+      try {
+        httpServer = await tryListen(prev.host || host, prev.port || port)
+        currentBind = { ...prev }
+        console.warn(`[server] 已退回原地址 ${prev.host}:${prev.port}`)
+      } catch (e2) {
+        console.error('[server] 退回原地址也失败，请重启服务：', e2.message)
+      }
+    }
+  })
+  return rebindChain
+}
+
+let bootConfig = readServerConfig()
+
+/* 首次启动：终端里先问清地址与端口，配置完再启动监听。
+   非交互环境（pm2 / docker / 无 TTY）跳过，改用网页向导。 */
+const interactiveFirstRun =
+  !bootConfig.configured &&
+  (process.stdin.isTTY || process.env.LC_FORCE_PROMPT === '1') &&
+  !process.env.HOST &&
+  !process.env.PORT
+
+if (interactiveFirstRun) {
+  const picked = await promptServerConfig()
+  if (picked) {
+    bootConfig = writeServerConfig(picked)
+    serverConfigured = true
+  }
+}
+
+const PORT = Number(process.env.PORT) || bootConfig.port || DEFAULT_SERVER.port
+const HOST = process.env.HOST || bootConfig.host || DEFAULT_SERVER.host
+
+if (process.env.HOST || process.env.PORT) {
+  console.log(`[server] 使用环境变量指定地址 ${HOST}:${PORT}（优先级高于 data/server.json）`)
+}
+
+const running = await listenWithFallback(HOST, PORT)
+httpServer = running.srv
+currentBind = { host: HOST, port: running.port }
+
+if (running.fallback) {
+  logFallback(running, HOST)
+} else {
+  const urls = accessUrls(HOST, running.port)
+  for (const u of urls) console.log(`[server] 可访问 ${u}`)
+  if (!serverConfigured) {
+    console.log('')
+    console.log('  首次启动：请打开浏览器完成初始化')
+    console.log(`  ${urls[0]}/setup`)
+    console.log('  设置完成后会立即按新地址监听，本次设置会写入 data/server.json')
+    console.log('')
+  }
+}
 
 export { app }

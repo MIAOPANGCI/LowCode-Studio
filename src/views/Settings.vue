@@ -430,6 +430,78 @@
         </el-dialog>
       </el-tab-pane>
 
+      <!-- 服务地址 -->
+      <el-tab-pane label="服务地址" name="server">
+        <div class="backup-grid">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">监听地址与端口</div>
+              <el-button size="small" @click="loadServer">重新读取</el-button>
+            </div>
+            <div class="card-body">
+              <el-form label-width="96px">
+                <el-form-item label="监听地址">
+                  <el-select v-model="serverForm.host" style="width: 300px">
+                    <el-option label="0.0.0.0（所有网卡，局域网可访问）" value="0.0.0.0" />
+                    <el-option
+                      v-for="i in serverInfo.interfaces || []"
+                      :key="i.address"
+                      :label="`${i.address}（${i.name}）`"
+                      :value="i.address"
+                    />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="端口">
+                  <el-input-number v-model="serverForm.port" :min="1" :max="65535" controls-position="right" />
+                  <span class="tiny muted" style="margin-left: 10px">保存后立即按新地址监听，原地址会断开</span>
+                </el-form-item>
+              </el-form>
+
+              <el-alert
+                v-if="serverInfo.mismatch"
+                type="warning"
+                :closable="false"
+                show-icon
+                style="margin-bottom: 12px"
+                :title="`配置的端口 ${serverInfo.port} 被其他程序占用，当前实际监听 ${serverInfo.running?.port}`"
+                description="把端口改成实际可用的值并保存，或关掉占用端口的程序后重启服务。"
+              />
+
+              <div class="server-urls">
+                <div class="tiny muted" style="margin-bottom: 6px">
+                  当前配置下可访问的地址<template v-if="serverInfo.running"> · 实际监听 {{ serverInfo.running.port }}</template>
+                </div>
+                <a v-for="u in serverInfo.urls || []" :key="u" :href="u" target="_blank" class="server-url mono">{{ u }}</a>
+              </div>
+
+              <div class="row" style="gap: 8px; margin-top: 16px">
+                <el-button type="primary" :loading="savingServer" @click="saveServer">保存并切换</el-button>
+                <span class="tiny muted">修改后本页会断开，请用新地址重新打开</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head"><div class="card-title">怎么选</div></div>
+            <div class="card-body tiny" style="line-height: 2">
+              <p style="margin: 0 0 10px">
+                <b>0.0.0.0</b>：监听所有网卡，同一局域网的其他电脑可以用 <code class="mono">http://本机IP:端口</code> 访问。
+                适合内部分享给同事使用。
+              </p>
+              <p style="margin: 0 0 10px">
+                <b>某个具体 IP</b>：只监听那张网卡，换网络（比如从有线切到无线）时可能需要改回 0.0.0.0。
+              </p>
+              <p style="margin: 0 0 10px">
+                <b>端口</b>：默认 3001。被占用时保存会提示「端口已被占用」，换一个即可。
+              </p>
+              <p style="margin: 0">
+                配置保存在 <code class="mono">data/server.json</code>，删除该文件后重启会重新进入初始化向导。
+              </p>
+            </div>
+          </div>
+        </div>
+      </el-tab-pane>
+
       <!-- 版本 -->
       <el-tab-pane label="版本与更新" name="about">
         <div class="backup-grid">
@@ -508,6 +580,45 @@ const themeForm = reactive({
 const users = ref([])
 const importUser = ref('')
 const savingTheme = ref(false)
+
+/* 服务地址 */
+const serverInfo = ref({ host: '', port: 3001, interfaces: [], urls: [] })
+const serverForm = reactive({ host: '0.0.0.0', port: 3001 })
+const savingServer = ref(false)
+
+async function loadServer() {
+  try {
+    const data = await api.serverConfig()
+    serverInfo.value = data
+    serverForm.host = data.host
+    serverForm.port = data.port
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function saveServer() {
+  savingServer.value = true
+  try {
+    const res = await api.saveServerConfig({ host: serverForm.host, port: serverForm.port })
+    serverInfo.value = { ...serverInfo.value, ...res }
+    if (res.switched) {
+      await ElMessageBox.alert(
+        `服务已切换到 ${res.host}:${res.port}，本页连接已断开。请用新地址打开：\n${res.urls.join('\n')}`,
+        '已切换监听地址',
+        { confirmButtonText: '用新地址打开', type: 'success' }
+      ).catch(() => {})
+      if (res.urls?.[0]) window.location.href = res.urls[0]
+    } else {
+      ElMessage.success('已保存')
+      await loadServer()
+    }
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    savingServer.value = false
+  }
+}
 
 function previewTheme() {
   applyTheme({ ...themeForm })
@@ -848,6 +959,7 @@ onMounted(async () => {
   shares.value = sh
   info.value = sys
   changelog.value = log.content
+  await loadServer()
 })
 </script>
 
@@ -859,6 +971,9 @@ onMounted(async () => {
 .tmpl-col { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); }
 .update-box { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
 .commit-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.server-urls { margin-top: 6px; padding: 12px; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--panel-2); }
+.server-url { display: block; font-size: 12.5px; color: var(--primary); text-decoration: none; padding: 3px 0; }
+.server-url:hover { text-decoration: underline; }
 .changelog {
   font-size: 12px; line-height: 1.8; white-space: pre-wrap; margin: 0; max-height: 420px;
   overflow: auto; color: var(--text-2); font-family: var(--mono);
