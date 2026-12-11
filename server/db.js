@@ -400,6 +400,22 @@ export async function dropPhysicalTable(collectionName) {
 /*  值转换                                                                     */
 /* -------------------------------------------------------------------------- */
 
+/** 字段配置的小数位（0-6），number/money/percent 生效 */
+export function precisionOf(field) {
+  const cfg = typeof field?.config === 'string' ? (() => { try { return JSON.parse(field.config) } catch { return {} } })() : field?.config || {}
+  const n = Number(cfg.precision)
+  return Number.isInteger(n) && n >= 0 && n <= 6 ? n : null
+}
+
+/** 按小数位四舍五入，避免 18.600000000000001 这种浮点脏值 */
+export function roundTo(value, digits) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return null
+  if (digits === null || digits === undefined) return num
+  const factor = Math.pow(10, digits)
+  return Math.round(num * factor) / factor
+}
+
 export function toDbValue(field, value) {
   if (value === undefined) return undefined
   if (value === null || value === '') {
@@ -414,7 +430,7 @@ export function toDbValue(field, value) {
     case 'number':
     case 'money':
     case 'percent':
-      return Number.isFinite(Number(value)) ? Number(value) : null
+      return Number.isFinite(Number(value)) ? roundTo(value, precisionOf(field)) : null
     case 'integer':
     case 'rating':
     case 'duration':

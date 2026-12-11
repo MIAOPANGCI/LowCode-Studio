@@ -171,7 +171,14 @@
       destroy-on-close
       @closed="formRef = null"
     >
-      <SchemaForm v-if="dlgVisible" ref="formRef" :fields="formFields" v-model="formModel" :cols="2" />
+      <SchemaForm
+        v-if="dlgVisible"
+        ref="formRef"
+        :fields="formFields"
+        v-model="formModel"
+        :cols="Number(props.config?.formLayout?.columns) || 2"
+        :layout="props.config?.formLayout || null"
+      />
       <template #footer>
         <el-button @click="dlgVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="save">{{ dlgMode === 'create' ? '创建' : '保存' }}</el-button>
@@ -337,6 +344,14 @@ const btnType = (a) => (['primary', 'success', 'warning', 'danger', 'info'].incl
 const tagStyle = (color) => (color ? { background: `${color}14`, borderColor: `${color}33`, color } : {})
 const isEmpty = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)
 
+/** 数值字段的小数位：字段配置优先，金额默认 2 位 */
+const precisionOfField = (f) => {
+  if (f.type === 'integer') return 0
+  const n = Number(f.config?.precision)
+  if (Number.isInteger(n) && n >= 0 && n <= 6) return n
+  return f.type === 'money' ? 2 : 0
+}
+
 function display(f, v) {
   if (v === null || v === undefined || v === '') return '—'
   switch (f.type) {
@@ -344,10 +359,27 @@ function display(f, v) {
       return optionLabel(f, v)
     case 'multiselect':
       return (Array.isArray(v) ? v : [v]).map((x) => optionLabel(f, x)).join(' / ')
-    case 'money':
-      return `¥ ${Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-    case 'percent':
-      return `${Number(v)}%`
+    case 'money': {
+      const p = precisionOfField(f)
+      const c = f.config?.currency === undefined ? '¥' : String(f.config.currency)
+      const num = Number(v).toLocaleString('zh-CN', { minimumFractionDigits: p, maximumFractionDigits: p })
+      return c ? `${c} ${num}` : num
+    }
+    case 'percent': {
+      const p = precisionOfField(f)
+      return `${Number(v).toFixed(p)}%`
+    }
+    case 'number': {
+      const p = precisionOfField(f)
+      const unit = String(f.config?.unit || '')
+      const num = Number(v).toLocaleString('zh-CN', { minimumFractionDigits: p, maximumFractionDigits: p })
+      return unit ? `${num} ${unit}` : num
+    }
+    case 'integer': {
+      const unit = String(f.config?.unit || '')
+      const num = Number(v).toLocaleString('zh-CN')
+      return unit ? `${num} ${unit}` : num
+    }
     case 'relation': {
       const map = relationLabels.value[f.name] || {}
       if (Array.isArray(v)) return v.map((x) => map[x] ?? `#${x}`).join('、')

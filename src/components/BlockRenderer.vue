@@ -19,7 +19,13 @@
     <div class="card-body">
       <el-empty v-if="!fields.length" description="请先选择数据表并配置表单字段" :image-size="70" />
       <template v-else>
-        <SchemaForm ref="formRef" :fields="formFields" v-model="model" :cols="2" />
+        <SchemaForm
+          ref="formRef"
+          :fields="formFields"
+          v-model="model"
+          :cols="Number(cfg.formLayout?.columns) || 2"
+          :layout="cfg.formLayout || null"
+        />
         <div class="row" style="justify-content: flex-end">
           <el-button @click="reset">重置</el-button>
           <el-button type="primary" :loading="saving" @click="submit">提交</el-button>

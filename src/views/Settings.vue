@@ -1174,7 +1174,7 @@ const datasources = ref([])
 const dsDlg = ref(false)
 const editingDs = ref(null)
 const dsTesting = ref(false)
-const dsForm = reactive({ name: '', title: '', type: 'mysql', config: {} })
+const dsForm = reactive({ name: '', title: '', type: 'sqlite', config: { file: 'data/extra.db' } })
 
 async function loadDs() {
   datasources.value = await api.datasources()
@@ -1185,8 +1185,8 @@ function openDs(row) {
   Object.assign(dsForm, {
     name: row?.name || '',
     title: row?.title || '',
-    type: row?.type || 'mysql',
-    config: row ? { ...row.config } : { host: '127.0.0.1', port: 3306, user: 'root', password: '', database: '' }
+    type: row?.type || 'sqlite',
+    config: row ? { ...row.config } : { file: 'data/extra.db' }
   })
   dsDlg.value = true
 }

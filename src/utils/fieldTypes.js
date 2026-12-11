@@ -41,7 +41,7 @@ export const TYPES = [
     icon: 'Money',
     group: '数值',
     usage: '合同额、单价、成本',
-    detail: '存为浮点，列表显示带 ¥ 与千分位，导出保持数值格式便于再计算。',
+    detail: '存为浮点，列表显示货币符号与千分位；字段配置里可设小数位（默认 2）与货币符号（留空则不显示）。',
     example: '¥ 1,860,000.00'
   },
   {
@@ -113,7 +113,7 @@ export const TYPES = [
     icon: 'Picture',
     group: '文件',
     usage: '客户 LOGO、产品图、现场照片',
-    detail: '上传后只保存图片地址，列表显示缩略图可点击放大，单张，支持 jpg/png/webp。',
+    detail: '上传后只保存图片地址，列表显示缩略图可点击放大，单张，支持 jpg/png/webp；单个文件大小上限可在字段配置里设（默认 8MB）。',
     example: '/uploads/1699999-ab12.png'
   },
   {
@@ -122,7 +122,7 @@ export const TYPES = [
     icon: 'Files',
     group: '文件',
     usage: '合同扫描件、检测报告、图纸',
-    detail: '支持多个文件，存文件名 + 地址 + 大小，列表显示附件数量并可下载，单文件上限 8MB。',
+    detail: '支持多个文件，存文件名 + 地址 + 大小，列表显示附件数量并可下载；字段配置里可设单个文件上限（默认 8MB）与最多几个（默认不限）。',
     example: '合同扫描件.pdf'
   },
   {
@@ -185,7 +185,7 @@ export const TYPES = [
     icon: 'TrendCharts',
     group: '数值',
     usage: '完成度、任务进度、生产达成率',
-    detail: '存 0-100 的整数，表单用滑块，列表显示进度条，超出范围会被校正或拒绝保存。',
+    detail: '存 0-100 的整数，表单用滑块，列表显示进度条，超出范围会被拒绝保存。',
     example: '65%'
   },
   {

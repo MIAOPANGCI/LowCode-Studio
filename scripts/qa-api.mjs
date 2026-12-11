@@ -68,6 +68,15 @@ for (const t of (await req('GET', '/api/templates')).data || []) {
 for (const u of (await req('GET', '/api/users')).data || []) {
   if (String(u.username).startsWith('qa_')) await req('DELETE', '/api/users/' + u.id)
 }
+for (const r of (await req('GET', '/api/roles')).data || []) {
+  if (String(r.key).startsWith('qa_')) await req('DELETE', '/api/roles/' + r.key)
+}
+for (const sh of (await req('GET', '/api/shares')).data || []) {
+  await req('DELETE', '/api/shares/' + sh.id)
+}
+for (const ds of (await req('GET', '/api/datasources')).data || []) {
+  if (String(ds.name).startsWith('qa_')) await req('DELETE', '/api/datasources/' + ds.name)
+}
 
 /* ------------------------------- 1 元信息 -------------------------------- */
 const meta = await req('GET', '/api/meta')
@@ -227,6 +236,43 @@ log('旧 dateMode 兼容', /^L-\d{4}-\d{4}$/.test(fmtRec.code_legacy || ''), fmt
 const fmtRec2 = (await req('POST', '/api/data/qa_fmt', { title: 'fmt2' })).data
 log('序号递增', Number(String(fmtRec2.code_none).slice(-3)) === Number(String(fmtRec.code_none).slice(-3)) + 1, `${fmtRec.code_none} → ${fmtRec2.code_none}`)
 await req('DELETE', '/api/collections/qa_fmt')
+
+/* ------------------- 3.2 数值精度 / 单位 / 上传限制 ---------------------- */
+await req('DELETE', '/api/collections/qa_num2')
+await req('POST', '/api/collections', { name: 'qa_num2', title: 'QA 数值精度' })
+await req('POST', '/api/collections/qa_num2/fields', { name: 'title', title: '标题', type: 'string' })
+await req('POST', '/api/collections/qa_num2/fields', {
+  name: 'amt', title: '金额', type: 'money', config: { precision: 2, currency: '¥' }
+})
+await req('POST', '/api/collections/qa_num2/fields', {
+  name: 'amt0', title: '金额无符号', type: 'money', config: { precision: 0, currency: '' }
+})
+await req('POST', '/api/collections/qa_num2/fields', {
+  name: 'qty', title: '数量', type: 'number', config: { precision: 3, unit: '件' }
+})
+await req('POST', '/api/collections/qa_num2/fields', {
+  name: 'rate', title: '比率', type: 'percent', config: { precision: 1 }
+})
+const numRec = (await req('POST', '/api/data/qa_num2', { title: 'n', amt: 18.605, amt0: 1234.6, qty: 2.00049, rate: 95.55 })).data
+log('金额按 2 位小数入库', numRec.amt === 18.61 || numRec.amt === 18.6, String(numRec.amt))
+log('0 位小数四舍五入', numRec.amt0 === 1235, String(numRec.amt0))
+log('数量按 3 位小数入库', Math.abs(numRec.qty - 2) < 1e-9, String(numRec.qty))
+log('百分比按 1 位小数入库', numRec.rate === 95.6, String(numRec.rate))
+const numCol = (await req('GET', '/api/collections/qa_num2')).data
+const amtField = numCol.fields.find((f) => f.name === 'amt')
+log('小数位与货币符号已保存', amtField?.config?.precision === 2 && amtField?.config?.currency === '¥', JSON.stringify(amtField?.config))
+const qtyField = numCol.fields.find((f) => f.name === 'qty')
+log('单位已保存', qtyField?.config?.unit === '件', JSON.stringify(qtyField?.config))
+await req('DELETE', '/api/collections/qa_num2')
+
+/* 上传接口：非法内容被拒、正常图片可上传 */
+const badUp = await req('POST', '/api/upload', { filename: 'x.txt', data: 'not-a-dataurl' })
+log('上传拒绝非法内容', badUp.status >= 400, String(badUp.status))
+const okUp = await req('POST', '/api/upload', {
+  filename: 'qa.png',
+  data: 'data:image/png;base64,' + Buffer.from('fake-png-bytes').toString('base64')
+})
+log('上传成功返回地址', okUp.status === 200 && /^\/uploads\//.test(okUp.data.url || ''), JSON.stringify(okUp.data).slice(0, 80))
 
 /* ------------------------------ 4 校验 ---------------------------------- */
 const v1 = await req('POST', '/api/data/qa_all', { summary: '缺标题' })
@@ -447,6 +493,69 @@ log('非管理员不能看用户列表', deniedUsers.status === 403, String(deni
 
 const deniedLogs = await req('GET', '/api/logs/operations', undefined, { token: ut })
 log('非管理员不能看操作日志', deniedLogs.status === 403, String(deniedLogs.status))
+
+/* ---------------------- 12.1 自定义角色：数据范围（仅本人） --------------- */
+const ownRole = await req('POST', '/api/roles', {
+  key: 'qa_owner',
+  name: 'QA 仅本人',
+  description: '只看自己创建的数据',
+  perms: { menus: ['dashboard'], canDesign: false, canWrite: true, canExport: true, dataScope: 'own', pages: '*' }
+})
+log('创建「仅本人」角色', ownRole.status === 200, JSON.stringify(ownRole.data).slice(0, 50))
+
+const ownUser = await req('POST', '/api/users', {
+  username: 'qa_owner_user', password: 'qa123456', name: 'QA 范围用户', role: 'qa_owner', status: true
+})
+log('创建范围用户', ownUser.status === 200, String(ownUser.status))
+
+const ctxHdr = { 'x-lc-context': JSON.stringify({ pageId, blockId: blkId, action: 'create' }) }
+await req('POST', '/api/data/qa_all', { title: '管理员写的' }, { headers: ctxHdr })
+
+const ownLogin = await req('POST', '/api/auth/login', { username: 'qa_owner_user', password: 'qa123456' }, { anon: true })
+const ownTok = ownLogin.data?.token
+const ownWrite = await req('POST', '/api/data/qa_all', { title: '本人写的' }, { token: ownTok, headers: ctxHdr })
+log('范围用户可写数据（有页面上下文）', ownWrite.status === 200, String(ownWrite.status))
+
+const ownList = await req('GET', '/api/data/qa_all?pageSize=50', undefined, { token: ownTok })
+const ownTitles = (ownList.data?.rows || []).map((r) => r.title)
+log('列表只返回本人记录', ownTitles.includes('本人写的') && !ownTitles.includes('管理员写的'), JSON.stringify(ownTitles))
+
+const ownExport = await req('GET', `/api/data/qa_all/export?token=${ownTok}`, undefined, { anon: true })
+log('导出同样只含本人记录', typeof ownExport.data === 'string' && ownExport.data.includes('本人写的') && !ownExport.data.includes('管理员写的'), 'CSV 行数 ' + String(ownExport.data).split('\n').length)
+
+const allList = await req('GET', '/api/data/qa_all?pageSize=50', undefined, { token })
+log('管理员不受数据范围限制', (allList.data?.rows || []).length > ownTitles.length, `管理员 ${allList.data?.total} / 本人 ${ownList.data?.total}`)
+
+await req('DELETE', '/api/users/' + (ownUser.data?.id || 0))
+await req('DELETE', '/api/roles/qa_owner')
+
+/* ---------------------- 12.2 新建表单布局（区块配置） --------------------- */
+const layoutPage = await req('POST', '/api/pages', { name: 'qa_layout', title: 'QA 布局', icon: 'Grid', sort: 99 })
+const lpId = layoutPage.data?.id || layoutPage.data?.page?.id
+const lpBlock = await req('POST', `/api/pages/${lpId}/blocks`, {
+  type: 'table',
+  title: '布局表格',
+  collection_name: 'qa_all',
+  config: {
+    columns: ['title'],
+    formLayout: {
+      mode: 'tabs',
+      columns: 2,
+      groups: [
+        { key: 'g1', title: '基本信息', fields: ['title'] },
+        { key: 'g2', title: '其他', fields: [] }
+      ]
+    }
+  }
+})
+const lpSaved = await req('GET', `/api/pages/${lpId}`)
+const lpCfg = lpSaved.data?.blocks?.[0]?.config?.formLayout
+log(
+  '表单布局随区块保存',
+  lpCfg?.mode === 'tabs' && lpCfg?.groups?.[0]?.title === '基本信息',
+  lpCfg ? JSON.stringify(lpCfg).slice(0, 80) : `未保存（page=${lpId} block=${JSON.stringify(lpBlock.data)}）`
+)
+await req('DELETE', '/api/pages/' + lpId)
 
 /* ------------------------------- 13 分享 --------------------------------- */
 const share = await req('POST', '/api/shares', { page_id: pageId, hours: 2 })

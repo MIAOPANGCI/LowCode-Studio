@@ -20,6 +20,7 @@
         <el-icon v-else class="is-loading"><Loading /></el-icon>
         <div class="tiny">{{ uploading ? '上传中' : '上传图片' }}</div>
       </el-upload>
+      <div class="tiny muted" style="margin-top: 4px">不超过 {{ maxMb }}MB</div>
     </template>
 
     <!-- 附件 -->
@@ -36,12 +37,15 @@
         :show-file-list="false"
         :http-request="doUpload"
         :before-upload="beforeUpload"
+        :disabled="reachedMax"
         multiple
       >
-        <el-button size="small" :loading="uploading">
+        <el-button size="small" :loading="uploading" :disabled="reachedMax">
           <el-icon style="margin-right: 4px"><Upload /></el-icon>上传附件
         </el-button>
-        <span class="tiny muted" style="margin-left: 8px">单个不超过 {{ maxMb }}MB</span>
+        <span class="tiny muted" style="margin-left: 8px">
+          单个不超过 {{ maxMb }}MB<template v-if="maxCount">{{ ' · ' }}最多 {{ maxCount }} 个（已有 {{ fileList.length }}）</template>
+        </span>
       </el-upload>
     </template>
   </div>
@@ -55,13 +59,16 @@ import api from '../api.js'
 const props = defineProps({
   modelValue: { type: [String, Array], default: '' },
   type: { type: String, default: 'file' },
-  maxMb: { type: Number, default: 8 }
+  maxMb: { type: Number, default: 8 },
+  /* 附件最多几个；0 表示不限 */
+  maxCount: { type: Number, default: 0 }
 })
 const emit = defineEmits(['update:modelValue'])
 
 const uploading = ref(false)
 const imageUrl = computed(() => (typeof props.modelValue === 'string' ? props.modelValue : ''))
 const fileList = computed(() => (Array.isArray(props.modelValue) ? props.modelValue : []))
+const reachedMax = computed(() => props.maxCount > 0 && fileList.value.length >= props.maxCount)
 
 function beforeUpload(file) {
   if (file.size > props.maxMb * 1024 * 1024) {
@@ -80,6 +87,10 @@ const readAsDataUrl = (file) =>
   })
 
 async function doUpload({ file }) {
+  if (props.type !== 'image' && props.maxCount > 0 && fileList.value.length >= props.maxCount) {
+    ElMessage.error(`最多只能上传 ${props.maxCount} 个文件`)
+    return
+  }
   uploading.value = true
   try {
     const dataUrl = await readAsDataUrl(file)

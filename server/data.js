@@ -176,7 +176,9 @@ export async function listRecords(collectionName, query = {}) {
   const fields = getFields(collectionName)
   const drv = await driverOf(collectionName)
   const names = new Set([...fields.map((f) => f.name), ...SYSTEM_COLUMNS])
-  const { where, params } = await buildWhere(collectionName, query.filter, query.q, drv)
+  let { where, params } = await buildWhere(collectionName, query.filter, query.q, drv)
+  // 数据范围：仅本人创建（created_by 存的是姓名，兼容用户名与姓名两种写法）
+  ;({ where, params } = applyOwnScope(where, params, drv, query.ownBy))
 
   let order = `${drv.quote('id')} DESC`
   if (query.sort && names.has(query.sort)) {
@@ -445,11 +447,25 @@ export async function deleteRecords(collectionName, ids, options = {}) {
 
 /* --------------------------------- 导出 --------------------------------- */
 
+/** 把「仅本人」范围条件拼进 where（列表、导出共用） */
+function applyOwnScope(where, params, drv, ownBy) {
+  const owners = (Array.isArray(ownBy) ? ownBy : [ownBy]).filter(Boolean)
+  if (!owners.length) return { where, params }
+  const marks = owners.map(() => '?').join(', ')
+  return {
+    where: where
+      ? `${where} AND ${drv.quote('created_by')} IN (${marks})`
+      : `WHERE ${drv.quote('created_by')} IN (${marks})`,
+    params: [...params, ...owners]
+  }
+}
+
 /** 按查询条件取一批已序列化的记录（导出、打印模板、预览共用） */
 export async function fetchRows(collectionName, query = {}, limit = 5000) {
   const fields = getFields(collectionName)
   const drv = await driverOf(collectionName)
-  const { where, params } = await buildWhere(collectionName, query.filter, query.q, drv)
+  let { where, params } = await buildWhere(collectionName, query.filter, query.q, drv)
+  ;({ where, params } = applyOwnScope(where, params, drv, query.ownBy))
   let order = `${drv.quote('id')} DESC`
   if (query.sort && fields.some((f) => f.name === query.sort)) {
     order = `${drv.quote(query.sort)} ${String(query.order).toLowerCase() === 'desc' ? 'DESC' : 'ASC'}`

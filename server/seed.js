@@ -135,7 +135,7 @@ export async function ensureSeed() {
     S('code', '合同编号', 'auto_number', { config: { prefix: 'HT' } }),
     S('title', '合同名称', 'string', { required: true }),
     S('customer_id', '客户', 'relation', { relation_target: 'customer', required: true }),
-    S('amount', '合同金额', 'money'),
+    S('amount', '合同金额', 'money', { config: { precision: 2, currency: '¥' } }),
     S('status', '状态', 'select', {
       default_value: 'draft',
       options: [
@@ -175,9 +175,9 @@ export async function ensureSeed() {
     S('title', '标题', 'string', { required: true, placeholder: '例如：A 型外壳打样' }),
     S('summary', '摘要', 'text'),
     S('detail', '详情', 'richtext'),
-    S('qty', '数量', 'number'),
+    S('qty', '数量', 'number', { config: { precision: 1, unit: '件' } }),
     S('count', '件数', 'integer'),
-    S('price', '单价', 'money'),
+    S('price', '单价', 'money', { config: { precision: 2, currency: '¥' } }),
     S('discount', '折扣', 'percent'),
     S('progress', '进度', 'progress'),
     S('cost_time', '耗时', 'duration'),
@@ -211,7 +211,7 @@ export async function ensureSeed() {
     }),
     S('customer_id', '客户', 'relation', { relation_target: 'customer' }),
     S('cover', '封面图', 'image'),
-    S('attachments', '附件', 'file'),
+    S('attachments', '附件', 'file', { config: { maxMb: 8, maxCount: 5 } }),
     S('color', '标识色', 'color'),
     S('score', '评分', 'rating'),
     S('phone', '联系电话', 'phone'),
@@ -405,6 +405,32 @@ return { affected: ids.length };`
     'showcase',
     JSON.stringify({
       columns: ['code', 'title', 'category', 'customer_id', 'price', 'progress', 'score', 'owner', 'urgent', 'due_date'],
+      formLayout: {
+        mode: 'tabs',
+        columns: 2,
+        groups: [
+          {
+            key: 'g1',
+            title: '基本信息',
+            fields: ['title', 'category', 'customer_id', 'owner', 'members', 'tags']
+          },
+          {
+            key: 'g2',
+            title: '时间与进度',
+            fields: ['due_date', 'remind_at', 'progress', 'cost_time', 'urgent']
+          },
+          {
+            key: 'g3',
+            title: '金额与评分',
+            fields: ['qty', 'count', 'price', 'discount', 'score', 'color']
+          },
+          {
+            key: 'g4',
+            title: '说明与附件',
+            fields: ['summary', 'detail', 'cover', 'attachments', 'place', 'phone', 'email', 'website', 'extra']
+          }
+        ]
+      },
       pageSize: 10,
       orderBy: 'id',
       orderDir: 'desc',
@@ -440,7 +466,16 @@ return { affected: ids.length };`
     '快速登记',
     'showcase',
     JSON.stringify({
-      formFields: ['title', 'category', 'customer_id', 'price', 'due_date', 'tags', 'detail']
+      formFields: ['title', 'category', 'customer_id', 'price', 'due_date', 'tags', 'detail'],
+      formLayout: {
+        mode: 'grid',
+        columns: 2,
+        groups: [
+          { key: 'f1', title: '登记信息', fields: ['title', 'category', 'customer_id', 'price'] },
+          { key: 'f2', title: '交付要求', fields: ['due_date', 'tags'] },
+          { key: 'f3', title: '补充说明', fields: ['detail'] }
+        ]
+      }
     }),
     3
   ])

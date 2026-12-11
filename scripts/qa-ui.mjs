@@ -39,9 +39,14 @@ ws.addEventListener('message', (e) => {
     return
   }
   if (m.method === 'Runtime.exceptionThrown') {
+    const text = JSON.stringify(m.params.exceptionDetails?.exception?.description ?? '')
+    if (text.includes('chrome-extension://')) return
     consoleErrors.push('异常: ' + (m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text || '').slice(0, 200))
   }
   if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
+    const text = m.params.args.map((a) => a.value ?? a.description ?? '').join(' ')
+    // 浏览器扩展（翻译/广告拦截）的报错与产品无关
+    if (text.includes('chrome-extension://')) return
     consoleErrors.push('console.error: ' + m.params.args.map((a) => a.value ?? a.description ?? '').join(' ').slice(0, 200))
   }
   if (m.method === 'Network.responseReceived') {

@@ -83,11 +83,17 @@ const roleEdit = await ev(`(async () => {
   const cards = [...document.querySelectorAll('.role-card')]
   const card = cards.find(c => c.innerText.includes('查看者'))
   if (!card) return { err: '找不到查看者角色' }
-  const b = [...card.querySelectorAll('button')].find(x => x.textContent.trim() === '编辑')
-  b && b.click()
-  await new Promise(r => setTimeout(r, 900))
-  const drawer = [...document.querySelectorAll('.el-drawer')].find(d => d.offsetParent !== null)
-  return { opened: !!drawer, hasMatrix: !!drawer && drawer.innerText.includes('页面') }
+  // 卡片右上角是下拉菜单，先展开再点「编辑权限」
+  const more = card.querySelector('.el-dropdown button, .el-dropdown .el-button')
+  more && more.click()
+  await new Promise(r => setTimeout(r, 600))
+  const menu = [...document.querySelectorAll('.el-dropdown-menu__item')]
+    .filter(x => x.getBoundingClientRect().width > 0)
+    .find(x => x.innerText.includes('编辑权限'))
+  menu && menu.click()
+  await new Promise(r => setTimeout(r, 1000))
+  const drawer = [...document.querySelectorAll('.el-drawer')].find(d => d.getBoundingClientRect().width > 0)
+  return { opened: !!drawer, hasMatrix: !!drawer && drawer.innerText.includes('页面'), title: drawer?.innerText.slice(0, 20) }
 })()`)
 log('角色编辑抽屉可打开', roleEdit.opened === true, JSON.stringify(roleEdit))
 await ev(`(() => { const d=[...document.querySelectorAll('.el-drawer')].find(x=>x.offsetParent!==null); const b=d&&[...d.querySelectorAll('button')].find(x=>x.textContent.trim()==='取消'); b&&b.click(); return !!b })()`)
@@ -98,10 +104,10 @@ await sleep(2600)
 await ev(`(() => { const t = [...document.querySelectorAll('.el-tabs__item')].find(x => x.innerText.includes('数据源')); t && t.click(); return !!t })()`)
 await sleep(900)
 const ds = await ev(`(async () => {
-  const b = [...document.querySelectorAll('button')].find(x => x.innerText.includes('新建数据源') || x.innerText.includes('新建'))
+  const b = [...document.querySelectorAll('button')].find(x => x.innerText.includes('新增数据源') || x.innerText.includes('新建数据源'))
   b && b.click()
   await new Promise(r => setTimeout(r, 900))
-  const dlg = document.querySelector('.el-dialog')
+  const dlg = [...document.querySelectorAll('.el-dialog')].find(x => x.getBoundingClientRect().width > 0)
   if (!dlg) return { err: '弹窗没打开' }
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
   const inputs = [...dlg.querySelectorAll('input')]
@@ -130,7 +136,7 @@ const share = await ev(`(async () => {
   const b = [...document.querySelectorAll('button')].find(x => x.innerText.includes('新建分享'))
   b && b.click()
   await new Promise(r => setTimeout(r, 900))
-  const dlg = document.querySelector('.el-dialog')
+  const dlg = [...document.querySelectorAll('.el-dialog')].find(x => x.getBoundingClientRect().width > 0)
   if (!dlg) return { err: '弹窗没打开' }
   dlg.querySelector('.el-select__wrapper')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   await new Promise(r => setTimeout(r, 500))

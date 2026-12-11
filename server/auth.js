@@ -41,6 +41,7 @@ export const FULL_PERMS = {
   canDesign: true,
   canWrite: true,
   canExport: true,
+  dataScope: 'all',
   pages: '*'
 }
 
@@ -49,6 +50,7 @@ export const READONLY_PERMS = {
   canDesign: false,
   canWrite: false,
   canExport: false,
+  dataScope: 'all',
   pages: '*'
 }
 
@@ -70,6 +72,7 @@ export const DEFAULT_ROLES = [
       canDesign: true,
       canWrite: true,
       canExport: true,
+      dataScope: 'all',
       pages: '*'
     }
   },

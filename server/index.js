@@ -113,7 +113,7 @@ const UPLOAD_DIR = path.join(DATA_DIR, 'uploads')
 if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true })
 
 const app = express()
-app.use(express.json({ limit: '20mb' }))
+app.use(express.json({ limit: '80mb' }))
 
 /* 未完成初始化时，只放行向导与健康检查，避免半配置状态被人使用 */
 app.use((req, res, next) => {
@@ -150,6 +150,15 @@ function readActionCtx(req) {
   } catch {
     return null
   }
+}
+
+/** 自定义角色的「数据范围」：own = 只能看自己创建的记录（管理员不受限） */
+function ownScopeOf(user) {
+  if (!user || user.role === 'admin') return null
+  const p = permsOf(user)
+  if (p.dataScope !== 'own') return null
+  // created_by 记的是姓名，用「用户名 + 姓名」两个值一起匹配，改名也能兜住
+  return [user.username, user.name].filter(Boolean)
 }
 
 const assert = (cond, msg, status = 400) => {
@@ -898,14 +907,15 @@ app.get('/api/data/:name/export', wrap(async (req, res) => {
     template = t ? { ...t, config: parseJSON(t.config, {}) } : null
   }
   const fileName = template?.config?.fileName || `${col.name}-${Date.now()}`
+  const scopedQuery = { ...req.query, ownBy: ownScopeOf(req.user) }
   if (template?.config?.layout === 'grid') {
-    const rows = await fetchRows(col.name, req.query, 2000)
+    const rows = await fetchRows(col.name, scopedQuery, 2000)
     const html = await renderTemplateHTML(template, col.name, rows)
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileName)}.html"`)
     return res.send(html)
   }
-  const csv = await exportRows(col.name, req.query, template)
+  const csv = await exportRows(col.name, scopedQuery, template)
   res.setHeader('Content-Type', 'text/csv; charset=utf-8')
   res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileName)}.csv"`)
   res.send(csv)
@@ -930,7 +940,7 @@ app.post('/api/data/:name/bulk-delete', requireWrite, wrap(async (req) => {
 app.get('/api/data/:name', wrap(async (req) => {
   assert(getCollection(req.params.name), '数据表不存在', 404)
   assertCollectionVisible(req.user, req.params.name)
-  return listRecords(req.params.name, req.query)
+  return listRecords(req.params.name, { ...req.query, ownBy: ownScopeOf(req.user) })
 }))
 
 app.get('/api/data/:name/:id', wrap(async (req) => {
@@ -986,7 +996,11 @@ app.post('/api/upload', requireWrite, wrap((req) => {
   const m = /^data:([^;]+);base64,(.+)$/.exec(data)
   assert(m, '文件格式不正确')
   const buf = Buffer.from(m[2], 'base64')
-  assert(buf.length <= 8 * 1024 * 1024, '文件不能超过 8MB')
+  const MAX_UPLOAD_MB = 50
+  assert(
+    buf.length <= MAX_UPLOAD_MB * 1024 * 1024,
+    `文件不能超过 ${MAX_UPLOAD_MB}MB（单个字段的限额在字段配置里设置）`
+  )
   const ext = (path.extname(filename) || '').toLowerCase().replace(/[^.a-z0-9]/g, '') || '.bin'
   const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`
   fs.writeFileSync(path.join(UPLOAD_DIR, name), buf)

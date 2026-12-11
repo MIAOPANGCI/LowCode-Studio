@@ -207,7 +207,67 @@
             </el-checkbox-group>
           </div>
 
-          <div v-if="selected.type === 'table'" class="panel-section">
+          <div v-if="selected.type === 'table' || selected.type === 'form'" class="panel-section">
+            <div class="panel-label">新建表单布局</div>
+            <div class="tiny muted" style="margin-bottom: 8px">
+              字段多时按分组或标签页排，弹窗里不用一长条往下翻。分组里的先后就是字段顺序。
+            </div>
+            <template v-if="fmt">
+              <div class="panel-row">
+                <span>呈现方式</span>
+                <el-radio-group v-model="fmt.mode" size="small">
+                  <el-radio-button value="grid">分组平铺</el-radio-button>
+                  <el-radio-button value="tabs">标签页</el-radio-button>
+                </el-radio-group>
+              </div>
+              <div class="panel-row">
+                <span>每行列数</span>
+                <el-radio-group v-model="fmt.columns" size="small">
+                  <el-radio-button :value="1">1</el-radio-button>
+                  <el-radio-button :value="2">2</el-radio-button>
+                  <el-radio-button :value="3">3</el-radio-button>
+                </el-radio-group>
+              </div>
+
+              <div v-for="(g, i) in fmt.groups" :key="g.key" class="layout-group">
+                <div class="row" style="gap: 4px; margin-bottom: 6px">
+                  <el-input v-model="g.title" size="small" placeholder="分组名称，如 基本信息" />
+                  <el-button link :disabled="i === 0" title="上移" @click="moveGroup(i, -1)">
+                    <el-icon><Top /></el-icon>
+                  </el-button>
+                  <el-button link :disabled="i === fmt.groups.length - 1" title="下移" @click="moveGroup(i, 1)">
+                    <el-icon><Bottom /></el-icon>
+                  </el-button>
+                  <el-button link type="danger" title="删除分组" @click="removeGroup(i)">
+                    <el-icon><Delete /></el-icon>
+                  </el-button>
+                </div>
+                <el-select
+                  v-model="g.fields"
+                  multiple
+                  filterable
+                  collapse-tags
+                  :max-collapse-tags="2"
+                  size="small"
+                  placeholder="选择这个分组包含的字段"
+                  style="width: 100%"
+                >
+                  <el-option v-for="f in currentFields" :key="f.name" :label="f.title" :value="f.name" />
+                </el-select>
+              </div>
+
+              <div class="row" style="gap: 8px; margin-top: 8px; flex-wrap: wrap">
+                <el-button size="small" @click="addGroup">+ 分组</el-button>
+                <el-button size="small" text @click="autoGroup">按类型自动分</el-button>
+                <el-button size="small" text @click="clearGroups">恢复默认</el-button>
+              </div>
+              <div v-if="unassignedFields.length" class="tiny" style="color: var(--el-color-warning); margin-top: 6px">
+                还有 {{ unassignedFields.length }} 个字段没分组，会排在最后（归到「其他」）
+              </div>
+            </template>
+          </div>
+
+                    <div v-if="selected.type === 'table'" class="panel-section">
             <div class="row" style="justify-content: space-between; margin-bottom: 10px">
               <div class="panel-label" style="margin: 0">操作按钮（{{ (selected.config.actions || []).length }}）</div>
               <div class="row" style="gap: 6px">
@@ -307,6 +367,78 @@ const selected = computed(() => blocks.value.find((b) => b.id === selectedId.val
 const currentFields = computed(() =>
   selected.value?.collection_name ? fieldsCache[selected.value.collection_name] || [] : []
 )
+
+/* ---------------- 新建表单布局 ---------------- */
+const fmt = computed(() => selected.value?.config?.formLayout || null)
+
+const unassignedFields = computed(() => {
+  if (!fmt.value) return []
+  const used = new Set(fmt.value.groups.flatMap((g) => g.fields || []))
+  return currentFields.value.filter((f) => !used.has(f.name))
+})
+
+function ensureLayout() {
+  const cfg = selected.value?.config
+  if (!cfg) return
+  if (!cfg.formLayout || typeof cfg.formLayout !== 'object') {
+    cfg.formLayout = { mode: 'grid', columns: 2, groups: [] }
+  }
+  if (!Array.isArray(cfg.formLayout.groups)) cfg.formLayout.groups = []
+  if (!['grid', 'tabs'].includes(cfg.formLayout.mode)) cfg.formLayout.mode = 'grid'
+  if (![1, 2, 3].includes(Number(cfg.formLayout.columns))) cfg.formLayout.columns = 2
+  cfg.formLayout.groups.forEach((g, i) => {
+    if (!g.key) g.key = `g${Date.now().toString(36)}${i}`
+    if (!Array.isArray(g.fields)) g.fields = []
+  })
+}
+
+function addGroup() {
+  ensureLayout()
+  fmt.value.groups.push({
+    key: `g${Date.now().toString(36)}`,
+    title: `分组 ${fmt.value.groups.length + 1}`,
+    fields: []
+  })
+}
+
+function removeGroup(i) {
+  fmt.value.groups.splice(i, 1)
+}
+
+function moveGroup(i, dir) {
+  const j = i + dir
+  const arr = fmt.value.groups
+  if (j < 0 || j >= arr.length) return
+  ;[arr[i], arr[j]] = [arr[j], arr[i]]
+}
+
+/** 按字段类型自动分组：基础 / 数值 / 日期 / 选项与关系 / 文件与说明 / 系统 */
+function autoGroup() {
+  ensureLayout()
+  const bucket = {
+    基本信息: ['string', 'text', 'richtext', 'phone', 'email', 'url', 'location', 'color'],
+    数值与进度: ['number', 'integer', 'money', 'percent', 'progress', 'duration', 'rating'],
+    日期时间: ['date', 'datetime'],
+    选项与关联: ['select', 'multiselect', 'relation', 'lookup', 'auto_number', 'user', 'users'],
+    附件与扩展: ['image', 'file', 'json', 'boolean'],
+    系统信息: ['created_at', 'updated_at', 'created_by', 'updated_by']
+  }
+  const groups = Object.entries(bucket).map(([title, types], i) => ({
+    key: `g${i + 1}`,
+    title,
+    fields: currentFields.value.filter((f) => types.includes(f.type)).map((f) => f.name)
+  }))
+  // 兜底：没匹配上的放进「其他」
+  const used = new Set(groups.flatMap((g) => g.fields))
+  const rest = currentFields.value.filter((f) => !used.has(f.name)).map((f) => f.name)
+  if (rest.length) groups.push({ key: 'g_other', title: '其他', fields: rest })
+  fmt.value.groups = groups.filter((g) => g.fields.length)
+}
+
+function clearGroups() {
+  ensureLayout()
+  fmt.value.groups = []
+}
 
 const typeLabel = (t) => ({ table: '表格区块', form: '表单区块', markdown: '说明区块' })[t] || t
 const actionTypeLabel = (t) =>
@@ -518,7 +650,19 @@ async function onCollectionChange(name) {
   const fs = await loadFields(name)
   selected.value.config.columns = fs.map((f) => f.name)
   selected.value.config.formFields = []
+  // 换表后旧分组里的字段名不再存在，清空重建
+  if (selected.value.config.formLayout) selected.value.config.formLayout.groups = []
 }
+
+/* 选中区块时补齐布局配置结构 */
+watch(
+  () => selected.value?.id,
+  () => {
+    if (!selected.value) return
+    if (selected.value.type === 'table' || selected.value.type === 'form') ensureLayout()
+  },
+  { immediate: true }
+)
 
 onMounted(load)
 watch(() => route.params.id, load)

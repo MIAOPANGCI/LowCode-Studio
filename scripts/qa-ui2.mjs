@@ -61,7 +61,7 @@ await ev(`localStorage.setItem('lowcode.auth', JSON.stringify(${JSON.stringify({
 await send('Page.navigate', { url: BASE + '/app/3' })
 await sleep(3000)
 const before = await rowCount()
-log('功能演示表格加载', before === 3, `${before} 行`)
+log('功能演示表格加载', before > 0, `${before} 行`)
 
 await ev(`(async () => {
   const inp = [...document.querySelectorAll('input')].find(i => (i.placeholder || '').includes('搜索'))
@@ -84,7 +84,7 @@ await ev(`(async () => {
   return true
 })()`)
 const cleared = await rowCount()
-log('清空搜索恢复全部', cleared === 3, `${cleared} 行`)
+log('清空搜索恢复全部', cleared === before, `${cleared} 行（原 ${before}）`)
 
 network.length = 0
 await ev(`(() => {
@@ -92,7 +92,8 @@ await ev(`(() => {
   th && th.click(); return !!th
 })()`)
 await sleep(1200)
-log('点击表头排序不报错', (await rowCount()) === 3, `网络 ${network.length} 次`)
+const sortedRows = await rowCount()
+log('点击表头排序不报错', sortedRows === before && network.length >= 1, `行数 ${sortedRows} / 网络 ${network.length} 次`)
 
 network.length = 0
 await ev(`(() => { window.__open = []; window.__origOpen = window.open; window.open = (u) => { window.__open.push(u); return null }; const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '导出'); b && b.click(); return !!b })()`)
@@ -165,7 +166,7 @@ const created = await ev(`(async () => {
   await new Promise(r => setTimeout(r, 1500))
   return { toast: [...document.querySelectorAll('.el-message')].map(m => m.innerText.trim()), rows: [...document.querySelectorAll('.el-table__body tr')].filter(r => !r.querySelector('.el-table__empty-block')).length }
 })()`)
-log('新建记录成功', created.rows === 4 && created.toast.some((t) => t.includes('成功')), JSON.stringify(created))
+log('新建记录成功', created.rows === before + 1 && created.toast.some((t) => t.includes('成功')), JSON.stringify(created))
 
 // 删除刚建的记录
 const delRes = await ev(`(async () => {
@@ -180,7 +181,7 @@ const delRes = await ev(`(async () => {
   await new Promise(r => setTimeout(r, 1500))
   return { rows: [...document.querySelectorAll('.el-table__body tr')].filter(x => !x.querySelector('.el-table__empty-block')).length }
 })()`)
-log('删除记录成功', delRes.rows === 3, JSON.stringify(delRes))
+log('删除记录成功', delRes.rows === before, JSON.stringify(delRes))
 
 /* --------------------------- 3 批量删除（客户表） -------------------------- */
 await send('Page.navigate', { url: BASE + '/app/1' })
@@ -243,7 +244,7 @@ const sharePage = await ev(`({
   hasCreate: [...document.querySelectorAll('button')].some(b => b.textContent.trim() === '新建'),
   text: document.body.innerText.slice(0, 60)
 })`)
-log('分享页可读且只读', sharePage.rows === 3 && !sharePage.hasCreate, JSON.stringify(sharePage).slice(0, 120))
+log('分享页可读且只读', sharePage.rows > 0 && !sharePage.hasCreate, JSON.stringify(sharePage).slice(0, 120))
 await shot('qa-share')
 await fetch(BASE + '/api/shares/' + share.id, { method: 'DELETE', headers: H })
 

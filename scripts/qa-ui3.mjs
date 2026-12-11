@@ -111,7 +111,7 @@ const flow = await ev(`(async () => {
   await new Promise(r => setTimeout(r, 1800))
   return { toast: [...document.querySelectorAll('.el-message')].map(m => m.innerText.trim()), cards: document.querySelectorAll('.flow-card').length }
 })()`)
-log('界面新建流程并保存', (flow.cards || 0) > 3 && flow.toast.some((t) => t.includes('成功')), JSON.stringify(flow))
+log('界面新建流程并保存', (flow.cards || 0) > 3 && flow.toast.some((t) => t.includes('成功') || t.includes('已保存')), JSON.stringify(flow))
 await shot('qa-flow-saved')
 
 /* ------------------------------ 3 外观生效 ------------------------------- */

@@ -38,7 +38,7 @@
                 :key="t.value"
                 class="type-card"
                 :class="{ active: form.type === t.value }"
-                @click="form.type = t.value"
+                @click="pickType(t.value)"
               >
                 <el-icon><component :is="t.icon" /></el-icon>
                 <span>{{ t.label }}</span>
@@ -235,6 +235,54 @@
         </el-form-item>
       </template>
 
+      <!-- 数值 / 金额 / 百分比：小数位、单位、货币符号 -->
+      <template v-if="isNumericType">
+        <div class="type-help" style="margin-bottom: 12px">
+          <div class="th-title"><el-icon><Odometer /></el-icon>数值显示</div>
+          <div class="th-desc">小数位在入库时就按此四舍五入，列表与表单也按同样位数显示，不会出现 18.600000001。</div>
+        </div>
+        <div class="form-grid">
+          <el-form-item label="小数位">
+            <el-input-number v-model="numericCfg.precision" :min="0" :max="6" controls-position="right" />
+            <div class="tiny muted" style="margin-top: 4px">
+              {{ form.type === 'integer' ? '整数固定 0 位' : '0–6 位，金额一般 2 位' }}
+            </div>
+          </el-form-item>
+          <el-form-item v-if="form.type === 'money'" label="货币符号">
+            <el-input v-model="numericCfg.currency" placeholder="¥" maxlength="4" clearable />
+            <div class="tiny muted" style="margin-top: 4px">留空则不显示符号</div>
+          </el-form-item>
+          <el-form-item v-else label="单位">
+            <el-input v-model="numericCfg.unit" placeholder="例如 件、kg、小时" maxlength="10" clearable />
+            <div class="tiny muted" style="margin-top: 4px">显示在数值后面，留空则不显示</div>
+          </el-form-item>
+        </div>
+        <div class="number-preview">
+          <span class="tiny muted">列表里显示成</span>
+          <code class="mono">{{ numericExample }}</code>
+        </div>
+      </template>
+
+      <!-- 图片 / 附件：单文件大小与数量上限 -->
+      <template v-if="form.type === 'image' || form.type === 'file'">
+        <div class="type-help" style="margin-bottom: 12px">
+          <div class="th-title"><el-icon><Upload /></el-icon>上传限制</div>
+          <div class="th-desc">
+            这里的限额只对这个字段生效。服务端单个文件最多 50MB，浏览器上传前会按此拦截。
+          </div>
+        </div>
+        <div class="form-grid">
+          <el-form-item label="单个文件上限">
+            <el-input-number v-model="uploadCfg.maxMb" :min="1" :max="50" controls-position="right" />
+            <span class="tiny muted" style="margin-left: 8px">MB</span>
+          </el-form-item>
+          <el-form-item v-if="form.type === 'file'" label="最多几个">
+            <el-input-number v-model="uploadCfg.maxCount" :min="0" :max="50" controls-position="right" />
+            <div class="tiny muted" style="margin-top: 4px">0 表示不限</div>
+          </el-form-item>
+        </div>
+      </template>
+
       <div v-if="!isAuto" class="row" style="gap: 24px; margin: 4px 0 18px">
         <el-checkbox v-model="form.required">必填字段</el-checkbox>
         <el-checkbox v-model="form.unique_flag" :disabled="uniqueDisabled">
@@ -301,6 +349,35 @@ const numberCfg = reactive({ prefix: 'NO', digits: 4, datePreset: 'YYYYMMDD', cu
 const defaultMulti = ref([])
 const ratingMax = ref(5)
 
+/** 切换类型时给数值字段一个合理默认（金额 2 位小数） */
+function pickType(t) {
+  if (form.type === t) return
+  form.type = t
+  if (t === 'money') numericCfg.precision = 2
+  else if (NUMERIC_TYPES.includes(t)) numericCfg.precision = 0
+}
+
+/* 数值字段配置 */
+const NUMERIC_TYPES = ['number', 'money', 'percent', 'integer']
+const isNumericType = computed(() => NUMERIC_TYPES.includes(form.type))
+const numericCfg = reactive({ precision: 0, unit: '', currency: '¥' })
+
+const numericExample = computed(() => {
+  const p = Math.min(Math.max(Number(numericCfg.precision) || 0, 0), 6)
+  const sample = form.type === 'percent' ? 95 : 1234.5
+  const num = Number(sample).toLocaleString('zh-CN', { minimumFractionDigits: p, maximumFractionDigits: p })
+  if (form.type === 'money') {
+    const c = String(numericCfg.currency ?? '')
+    return c ? `${c} ${num}` : num
+  }
+  if (form.type === 'percent') return `${Number(sample).toFixed(p)}%`
+  const unit = String(numericCfg.unit || '')
+  return unit ? `${num} ${unit}` : num
+})
+
+/* 上传限制 */
+const uploadCfg = reactive({ maxMb: 8, maxCount: 0 })
+
 const HIDE_DEFAULT = ['auto_number', 'lookup', 'image', 'file', 'json']
 const HIDE_PLACEHOLDER = ['boolean', 'color', 'rating', 'progress', 'duration', 'json', 'image', 'file', 'lookup', 'auto_number']
 const showDefault = computed(() => !HIDE_DEFAULT.includes(form.type))
@@ -352,6 +429,8 @@ watch(
     numberCfg.customFormat = ''
     defaultMulti.value = []
     ratingMax.value = 5
+    Object.assign(numericCfg, { precision: 0, unit: '', currency: '¥' })
+    Object.assign(uploadCfg, { maxMb: 8, maxCount: 0 })
     Object.assign(lookup, { source: '', matchLocal: '', matchTarget: 'id', sourceField: '' })
     const f = props.field
     if (f) {
@@ -389,6 +468,17 @@ watch(
         }
       }
       if (f.type === 'rating') ratingMax.value = Number(f.config?.max) || 5
+      if (NUMERIC_TYPES.includes(f.type)) {
+        const cfg = f.config || {}
+        numericCfg.precision = Number.isInteger(Number(cfg.precision)) ? Number(cfg.precision) : f.type === 'money' ? 2 : 0
+        numericCfg.unit = cfg.unit || ''
+        numericCfg.currency = cfg.currency === undefined ? '¥' : String(cfg.currency)
+      }
+      if (f.type === 'image' || f.type === 'file') {
+        const cfg = f.config || {}
+        uploadCfg.maxMb = Number(cfg.maxMb) > 0 ? Number(cfg.maxMb) : 8
+        uploadCfg.maxCount = Number(cfg.maxCount) > 0 ? Number(cfg.maxCount) : 0
+      }
       if (f.type === 'lookup') {
         const cfg = f.config || {}
         Object.assign(lookup, {
@@ -460,6 +550,28 @@ async function save() {
   }
   if (form.type === 'rating') {
     form.config = { ...(form.config || {}), max: Math.min(Math.max(Number(ratingMax.value) || 5, 3), 10) }
+  }
+  if (NUMERIC_TYPES.includes(form.type)) {
+    const cfg = { ...(form.config || {}) }
+    cfg.precision =
+      form.type === 'integer' ? 0 : Math.min(Math.max(Number(numericCfg.precision) || 0, 0), 6)
+    if (form.type === 'money') {
+      const c = String(numericCfg.currency ?? '').trim()
+      if (c) cfg.currency = c
+      else delete cfg.currency
+    } else {
+      const u = String(numericCfg.unit || '').trim()
+      if (u) cfg.unit = u
+      else delete cfg.unit
+    }
+    form.config = cfg
+  }
+  if (form.type === 'image' || form.type === 'file') {
+    form.config = {
+      ...(form.config || {}),
+      maxMb: Math.min(Math.max(Number(uploadCfg.maxMb) || 8, 1), 50),
+      ...(form.type === 'file' ? { maxCount: Math.min(Math.max(Number(uploadCfg.maxCount) || 0, 0), 50) } : {})
+    }
   }
   if (form.type === 'multiselect' && defaultMulti.value.length) {
     form.default_value = JSON.stringify(defaultMulti.value)

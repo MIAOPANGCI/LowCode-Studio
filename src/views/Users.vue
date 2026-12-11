@@ -82,6 +82,13 @@
                   <div class="tiny mono muted">{{ r.key }} · {{ userCountOf(r.key) }} 个账号</div>
                 </div>
               </div>
+              <div class="row" style="gap: 4px">
+              <el-button
+                v-if="r.key !== 'admin'"
+                text
+                size="small"
+                @click="openRole(r)"
+              >编辑权限</el-button>
               <el-dropdown trigger="click" @command="(c) => onRoleCommand(c, r)">
                 <el-button text size="small"><el-icon><MoreFilled /></el-icon></el-button>
                 <template #dropdown>
@@ -94,6 +101,7 @@
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
+              </div>
             </div>
 
             <div class="tiny" style="color: var(--text-2); line-height: 1.7; margin-top: 10px">
@@ -105,6 +113,7 @@
               <span class="perm" :class="{ off: !r.perms.canWrite }">数据写入</span>
               <span class="perm" :class="{ off: !r.perms.canExport }">导出</span>
               <span class="perm">{{ pageScopeText(r) }}</span>
+              <span class="perm" :class="{ off: r.perms.dataScope !== 'own' }">仅本人数据</span>
             </div>
           </div>
         </div>
@@ -192,6 +201,19 @@
           </div>
         </div>
 
+        <el-divider content-position="left"><span class="tiny">数据范围</span></el-divider>
+        <div class="panel-row" style="justify-content: flex-start; gap: 14px">
+          <el-radio-group v-model="roleForm.perms.dataScope" size="default">
+            <el-radio-button value="all">全部数据</el-radio-button>
+            <el-radio-button value="own">仅本人创建</el-radio-button>
+          </el-radio-group>
+          <span class="tiny muted">
+            {{ roleForm.perms.dataScope === 'own'
+              ? '列表、导出都只包含自己创建的记录（管理员不受限）'
+              : '能看到数据表里的所有记录' }}
+          </span>
+        </div>
+
         <el-divider content-position="left"><span class="tiny">可访问菜单</span></el-divider>
         <el-checkbox-group v-model="roleForm.perms.menus">
           <el-checkbox value="dashboard">工作台</el-checkbox>
@@ -268,7 +290,7 @@ const roleForm = reactive({
   key: '',
   name: '',
   description: '',
-  perms: { menus: ['dashboard'], canDesign: false, canWrite: false, canExport: false, pages: '*' }
+  perms: { menus: ['dashboard'], canDesign: false, canWrite: false, canExport: false, dataScope: 'all', pages: '*' }
 })
 
 const ACTION_LABEL = {
@@ -394,6 +416,7 @@ function openRole(role, copy = false) {
     canDesign: false,
     canWrite: false,
     canExport: false,
+    dataScope: 'all',
     pages: '*'
   }
   Object.assign(roleForm, {
@@ -405,6 +428,7 @@ function openRole(role, copy = false) {
       canDesign: !!p.canDesign,
       canWrite: !!p.canWrite,
       canExport: !!p.canExport,
+      dataScope: p.dataScope === 'own' ? 'own' : 'all',
       pages: p.pages === '*' ? '*' : { ...(p.pages || {}) }
     }
   })
@@ -436,6 +460,7 @@ async function saveRole() {
     canDesign: roleForm.perms.canDesign,
     canWrite: roleForm.perms.canWrite,
     canExport: roleForm.perms.canExport,
+    dataScope: roleForm.perms.dataScope === 'own' ? 'own' : 'all',
     pages: allPages.value ? '*' : { ...pageCfg }
   }
   savingRole.value = true
