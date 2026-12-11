@@ -1,6 +1,6 @@
 {
   "name": "lowcode-studio",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "type": "module",
   "description": "元数据驱动的低代码平台：自定义数据源、字段、页面区块与操作",

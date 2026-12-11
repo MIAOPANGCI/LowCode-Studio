@@ -139,7 +139,7 @@ export function createResolver(collectionName) {
     return display(field, row[first], userMap)
   }
 
-  return async function renderCell(row, text) {
+  const renderCell = async function (row, text) {
     const raw = String(text ?? '')
     const matches = [...raw.matchAll(/\{\{\s*([\w.+-]+)\s*\}\}/g)]
     if (!matches.length) return esc(raw)
@@ -153,19 +153,40 @@ export function createResolver(collectionName) {
     out += esc(raw.slice(last))
     return out
   }
+
+  /** 取字段定义，用于判断是不是图片等特殊类型 */
+  const fieldOf = (token) => fieldMap.get(String(token || '').split('.')[0]) || null
+
+  return { renderCell, fieldOf }
 }
 
-const ROW_LABEL = { title: '标题行', header: '表头行', data: '数据行', footer: '页脚行' }
+const ROW_LABEL = { title: '标题行', header: '表头行', data: '数据行', footer: '页脚行', sub: '副标题行' }
 
-/** 把模板渲染成可打印的 HTML */
+const cellOf = (raw) => {
+  if (raw === null || raw === undefined) return { text: '' }
+  if (typeof raw === 'string' || typeof raw === 'number') return { text: String(raw) }
+  return { ...raw, text: String(raw.text ?? '') }
+}
+
+const cellStyle = (cell) => {
+  const parts = []
+  if (cell.align) parts.push(`text-align:${cell.align}`)
+  if (cell.valign) parts.push(`vertical-align:${cell.valign}`)
+  if (cell.bold) parts.push('font-weight:700')
+  if (cell.size) parts.push(`font-size:${Number(cell.size)}px`)
+  if (cell.bg) parts.push(`background:${cell.bg}`)
+  if (cell.color) parts.push(`color:${cell.color}`)
+  return parts.length ? ` style="${parts.join(';')}"` : ''
+}
+
+/** 把模板渲染成可打印的 HTML（支持合并单元格、列宽比例、行高、图片） */
 export async function renderTemplateHTML(template, collectionName, rows) {
   const cfg = template?.config || {}
   const grid = cfg.grid || {}
   const cols = Math.min(Math.max(Number(grid.cols) || 4, 1), 12)
   const list = Array.isArray(grid.rows) && grid.rows.length ? grid.rows : []
-  const renderCell = createResolver(collectionName)
+  const { renderCell, fieldOf } = createResolver(collectionName)
 
-  // 没有任何行时退化成「标题 + 表头 + 数据」的最小版式
   const useRows = list.length
     ? list
     : [
@@ -178,39 +199,74 @@ export async function renderTemplateHTML(template, collectionName, rows) {
   const rowsToRender = useRows.slice()
   if (hasTitleRow && cfg.subtitle) {
     const i = rowsToRender.findIndex((r) => (r.type || 'data') === 'title')
-    rowsToRender.splice(i + 1, 0, { type: 'subtitle', cells: [cfg.subtitle] })
+    rowsToRender.splice(i + 1, 0, { type: 'sub', cells: [cfg.subtitle] })
+  }
+
+  /** 渲染一行里的所有单元格（处理合并与图片） */
+  async function renderCells(rawCells, record, isHeader) {
+    const arr = Array.isArray(rawCells) ? rawCells : []
+    const out = []
+    let used = 0
+    for (const raw of arr) {
+      if (used >= cols) break
+      const cell = cellOf(raw)
+      const span = Math.min(Math.max(Number(cell.span) || 1, 1), cols - used)
+      const only = cell.text.trim().match(/^\{\{\s*([\w.+-]+)\s*\}\}$/)
+      let html
+      let extra = ''
+      if (only && !isHeader) {
+        const f = fieldOf(only[1])
+        if (f && f.type === 'image') {
+          const url = await renderCell(record || {}, cell.text)
+          html = url
+            ? `<img class="cell-img" src="${url}" alt="" />`
+            : '<div class="img-empty">无图片</div>'
+          extra = ' is-image'
+        }
+      }
+      if (html === undefined) html = await renderCell(record || {}, cell.text)
+      const tag = isHeader ? 'th' : 'td'
+      out.push(`<${tag} colspan="${span}"${cellStyle(cell)} class="c${extra}">${html}</${tag}>`)
+      used += span
+    }
+    if (used < cols) {
+      const tag = isHeader ? 'th' : 'td'
+      out.push(`<${tag} colspan="${cols - used}"></${tag}>`)
+    }
+    return out.join('')
   }
 
   const body = []
   for (const row of rowsToRender) {
     const type = row.type || 'data'
+    const heightStyle = row.height ? ` style="height:${Number(row.height)}px"` : ''
     if (type === 'data') {
       for (const record of rows) {
-        const cells = []
-        for (let i = 0; i < cols; i++) cells.push(await renderCell(record, row.cells?.[i] ?? ''))
-        body.push(`<tr class="r-data">${cells.map((c) => `<td>${c}</td>`).join('')}</tr>`)
+        body.push(`<tr class="r-data"${heightStyle}>${await renderCells(row.cells, record)}</tr>`)
       }
-      if (!rows.length) {
-        body.push(`<tr class="r-data"><td colspan="${cols}" class="empty">没有数据</td></tr>`)
-      }
+      if (!rows.length) body.push(`<tr class="r-data"><td colspan="${cols}" class="empty">没有数据</td></tr>`)
       continue
     }
     if (type === 'title') {
-      body.push(`<tr class="r-title"><td colspan="${cols}">${await renderCell({}, row.cells?.[0] ?? '')}</td></tr>`)
+      body.push(`<tr class="r-title"${heightStyle}>${await renderCells(row.cells, {}, false)}</tr>`)
       continue
     }
-    if (type === 'subtitle') {
-      body.push(`<tr class="r-sub"><td colspan="${cols}">${esc(row.cells?.[0] ?? '')}</td></tr>`)
+    if (type === 'sub') {
+      body.push(`<tr class="r-sub"${heightStyle}>${await renderCells(row.cells, {}, false)}</tr>`)
       continue
     }
     if (type === 'footer') {
-      body.push(`<tr class="r-footer"><td colspan="${cols}">${await renderCell({}, row.cells?.[0] ?? '')}</td></tr>`)
+      body.push(`<tr class="r-footer"${heightStyle}>${await renderCells(row.cells, {}, false)}</tr>`)
       continue
     }
-    const cells = []
-    for (let i = 0; i < cols; i++) cells.push(await renderCell({}, row.cells?.[i] ?? ''))
-    body.push(`<tr class="r-head">${cells.map((c) => `<th>${c}</th>`).join('')}</tr>`)
+    body.push(`<tr class="r-head"${heightStyle}>${await renderCells(row.cells, {}, true)}</tr>`)
   }
+
+  // 列宽比例（缺省等分）
+  const rawWidths = Array.isArray(grid.widths) ? grid.widths.slice(0, cols) : []
+  const weights = Array.from({ length: cols }, (_, i) => Math.max(Number(rawWidths[i]) || 1, 0.1))
+  const sum = weights.reduce((a, b) => a + b, 0)
+  const colgroup = `<colgroup>${weights.map((w) => `<col style="width:${((w / sum) * 100).toFixed(2)}%" />`).join('')}</colgroup>`
 
   const title = cfg.title || template?.name || '数据表'
   return `<!DOCTYPE html>
@@ -218,27 +274,31 @@ export async function renderTemplateHTML(template, collectionName, rows) {
 <title>${esc(title)}</title>
 <style>
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 24px 28px 32px; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; color: #1f2430; background: #fff; }
+  body { margin: 0; padding: 20px 24px 28px; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; color: #1f2430; background: #fff; }
   .doc-title { font-size: 19px; font-weight: 700; text-align: center; margin: 0 0 4px; }
-  .doc-sub { font-size: 12px; color: #6b7280; text-align: center; margin: 0 0 16px; }
+  .doc-sub { font-size: 12px; color: #6b7280; text-align: center; margin: 0 0 14px; }
   table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  td, th { border: 1px solid #b9c0cc; padding: 7px 9px; font-size: 12.5px; word-break: break-word; vertical-align: top; }
-  .r-title td { text-align: center; font-size: 18px; font-weight: 700; border: none; padding: 14px 0 10px; }
+  td, th { border: 1px solid #b9c0cc; padding: 6px 9px; font-size: ${Number(grid.fontSize) || 12.5}px; word-break: break-word; vertical-align: middle; }
+  table.dense td, table.dense th { padding: 4px 6px; }
+  .r-title td { text-align: center; font-size: 20px; font-weight: 700; letter-spacing: 6px; border: none; padding: 8px 0; }
+  .r-sub td { text-align: center; font-size: 12px; color: #6b7280; border: none; padding: 0 0 8px; }
   .r-head th { background: #f2f4f8; font-weight: 600; text-align: center; }
-  .r-data td { height: 30px; }
-  .r-sub td { text-align: center; font-size: 12px; color: #6b7280; border: none; padding: 2px 0 10px; }
-  .r-footer td { border: none; padding-top: 14px; color: #4b5563; font-size: 12px; }
+  .r-data td { height: 28px; }
+  .r-footer td { border: none; padding-top: 12px; color: #4b5563; font-size: 12px; }
   .empty { text-align: center; color: #9aa3b2; }
-  .meta { margin-top: 12px; font-size: 11px; color: #9aa3b2; text-align: right; }
+  td.is-image { padding: 4px; text-align: center; vertical-align: middle; }
+  .cell-img { display: block; margin: 0 auto; max-width: 100%; max-height: 240px; object-fit: contain; }
+  .img-empty { color: #b6becd; font-size: 12px; padding: 16px 0; }
+  .meta { margin-top: 10px; font-size: 11px; color: #9aa3b2; text-align: right; }
   @media print {
     body { padding: 0; }
-    @page { size: A4 landscape; margin: 12mm; }
+    @page { size: A4 landscape; margin: 10mm; }
   }
 </style></head>
 <body>
   ${cfg.title && !hasTitleRow ? `<h1 class="doc-title">${esc(cfg.title)}</h1>` : ''}
   ${cfg.subtitle && !hasTitleRow ? `<p class="doc-sub">${esc(cfg.subtitle)}</p>` : ''}
-  <table>${body.join('')}</table>
+  <table class="${Number(grid.fontSize) && Number(grid.fontSize) <= 12 ? 'dense' : ''}">${colgroup}${body.join('')}</table>
   ${cfg.footer ? `<div class="meta">${esc(cfg.footer)}</div>` : ''}
   <div class="meta">打印时间 ${fmtDate(new Date())} · 共 ${rows.length} 条</div>
 </body></html>`

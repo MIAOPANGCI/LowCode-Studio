@@ -1,4 +1,5 @@
 import path from 'node:path'
+import fs from 'node:fs'
 import { all, get, run, db, tableOf, quote, DATA_DIR } from './db.js'
 import { insertRecord } from './data.js'
 import { hashPassword } from './auth.js'
@@ -232,6 +233,55 @@ export async function ensureSeed() {
     createPhysicalTableSync('showcase')
     addPhysicalColumnSync('showcase', f)
     addField('showcase', f, i + 1)
+  })
+
+  /* --------------------- 经验教训：复杂版式打印示例 ---------------------- */
+  run('INSERT INTO sys_collection (name,title,description,icon,datasource) VALUES (?,?,?,?,?)', [
+    'lesson',
+    '经验教训',
+    '一张贴近实际业务的表单：标签/取值交替、合并单元格、三张对比图，用于演示版式打印模板',
+    'Notebook',
+    'default'
+  ])
+  const lessonFields = [
+    S('year', '年度', 'string'),
+    S('promote_level', '推广等级', 'select', {
+      options: [
+        { label: 'A', value: 'A', color: '#f56c6c' },
+        { label: 'B', value: 'B', color: '#e6a23c' },
+        { label: 'C', value: 'C', color: '#409eff' }
+      ]
+    }),
+    S('doc_no', '文件编号', 'string'),
+    S('company', '公司名称', 'string'),
+    S('category', '问题分类', 'select', {
+      options: [
+        { label: '设计', value: 'design', color: '#409eff' },
+        { label: '工艺', value: 'process', color: '#67c23a' },
+        { label: '质量', value: 'quality', color: '#e6a23c' }
+      ]
+    }),
+    S('sub_category', '子分类', 'string'),
+    S('reporter', '总结人', 'user'),
+    S('record_date', '记录时间', 'date'),
+    S('project', '项目名称', 'string'),
+    S('customer_name', '客户名称', 'string'),
+    S('stage', '项目阶段', 'string'),
+    S('product_class', '产品分类', 'string'),
+    S('dept', '执行部门', 'string'),
+    S('exec_date', '执行时间', 'date'),
+    S('problem', '问题描述', 'text'),
+    S('lesson', '经验教训总结', 'text'),
+    S('members', '小组成员', 'users'),
+    S('promote_depts', '推广部门', 'string'),
+    S('img_before', '初始状态', 'image'),
+    S('img_after1', '优化后状态1', 'image'),
+    S('img_after2', '优化后状态2', 'image')
+  ]
+  lessonFields.forEach((f, i) => {
+    createPhysicalTableSync('lesson')
+    addPhysicalColumnSync('lesson', f)
+    addField('lesson', f, i + 1)
   })
 
   /* ------------------------------- 页面 ---------------------------------- */
@@ -496,6 +546,56 @@ return { affected: ids.length };`
   ]
   for (const r of showcaseRows) await insertRecord('showcase', r, { silent: true, actor: '系统初始化' })
 
+  const seedImgDir = path.join(DATA_DIR, 'uploads', 'seed')
+  fs.mkdirSync(seedImgDir, { recursive: true })
+  const svg = (label, color) =>
+    '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">' +
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+    `<stop offset="0" stop-color="${color}" stop-opacity="0.95"/><stop offset="1" stop-color="#0b1220" stop-opacity="0.9"/>` +
+    '</linearGradient></defs>' +
+    '<rect width="640" height="400" fill="url(#g)"/>' +
+    '<path d="M90 300 L90 150 Q90 90 150 90 L480 90" fill="none" stroke="#8fd7ff" stroke-width="6"/>' +
+    '<circle cx="150" cy="90" r="34" fill="none" stroke="#ffd166" stroke-width="4"/>' +
+    `<text x="320" y="340" fill="#e6f3ff" font-size="26" font-family="sans-serif" text-anchor="middle">${label}</text>` +
+    '</svg>'
+  const images = {
+    before: path.join(seedImgDir, 'lesson-before.svg'),
+    after1: path.join(seedImgDir, 'lesson-after1.svg'),
+    after2: path.join(seedImgDir, 'lesson-after2.svg')
+  }
+  fs.writeFileSync(images.before, svg('初始状态：R19 圆角', '#2f6f8f'), 'utf8')
+  fs.writeFileSync(images.after1, svg('优化后：R30 圆角', '#1f7a5a'), 'utf8')
+  fs.writeFileSync(images.after2, svg('增加排气孔', '#6a4f9f'), 'utf8')
+
+  await insertRecord(
+    'lesson',
+    {
+      year: '2026',
+      promote_level: 'C',
+      doc_no: 'WL-C01-00-23-XX',
+      company: '苏州万隆汽车零部件股份有限公司',
+      category: 'design',
+      sub_category: '包覆圆角设计',
+      reporter: 'admin',
+      record_date: '2026-01-15',
+      project: 'JCE3-BUS',
+      customer_name: '江铃股份',
+      stage: 'SOP',
+      product_class: 'DP',
+      dept: '研发/工程',
+      exec_date: '2026-01-25',
+      problem:
+        '门板上饰件包覆骨架，此圆角太小，目前 R19 左右，包覆后状态表面会有褶皱、鼓包，影响外观。',
+      lesson: '将圆角大小增加到 R25 以上（目前 R30 左右），并在圆角处增加排气孔，可以改善表面褶皱、鼓包现象。',
+      members: ['admin', 'manager'],
+      promote_depts: '研发部 / 工程部',
+      img_before: '/uploads/seed/lesson-before.svg',
+      img_after1: '/uploads/seed/lesson-after1.svg',
+      img_after2: '/uploads/seed/lesson-after2.svg'
+    },
+    { silent: true, actor: '系统初始化' }
+  )
+
   /* ---------------------------- 导出模板 / 自动化 -------------------------- */
   run('INSERT INTO sys_export_template (name,collection_name,config) VALUES (?,?,?)', [
     '客户外发名单',
@@ -511,6 +611,120 @@ return { affected: ids.length };`
         { field: 'contact', title: '联系人' },
         { field: 'phone', title: '联系电话' }
       ]
+    })
+  ])
+
+  run('INSERT INTO sys_export_template (name,collection_name,config) VALUES (?,?,?)', [
+    '经验教训单（版式）',
+    'lesson',
+    JSON.stringify({
+      layout: 'grid',
+      fileName: '经验教训单',
+      grid: {
+        cols: 12,
+        fontSize: 11.5,
+        widths: [1.1, 1.35, 1.2, 0.8, 1.15, 0.55, 1.05, 0.5, 1.2, 0.9, 1.05, 1.55],
+        rows: [
+          {
+            type: 'data',
+            height: 46,
+            cells: [
+              { text: '{{id}}', align: 'center' },
+              { text: '年度', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{year}}', align: 'center' },
+              { text: '经 验 教 训', align: 'center', bold: true, size: 22, span: 5 },
+              { text: '推广等级', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{promote_level}}', align: 'center', bold: true, size: 16 },
+              { text: '文件编号', align: 'center', bold: true, bg: '#eef2f7', size: 11 },
+              { text: '{{doc_no}}', align: 'center', size: 11 }
+            ]
+          },
+          {
+            type: 'data',
+            height: 26,
+            cells: [
+              { text: '', span: 8 },
+              { text: '{{company}}', align: 'center', bold: true, size: 13, span: 4 }
+            ]
+          },
+          {
+            type: 'data',
+            height: 40,
+            cells: [
+              { text: '问题分类', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{category}}', align: 'center' },
+              { text: '{{sub_category}}', align: 'center', span: 4 },
+              { text: '', span: 2 },
+              { text: '总结人', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{reporter}}', align: 'center' },
+              { text: '记录时间', align: 'center', bold: true, bg: '#eef2f7', size: 11 },
+              { text: '{{record_date}}', align: 'center' }
+            ]
+          },
+          {
+            type: 'data',
+            height: 40,
+            cells: [
+              { text: '项目名称', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{project}}', align: 'center' },
+              { text: '客户名称', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{customer_name}}', align: 'center' },
+              { text: '项目阶段', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{stage}}', align: 'center' },
+              { text: '产品分类', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{product_class}}', align: 'center' },
+              { text: '执行部门', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{dept}}', align: 'center' },
+              { text: '执行时间', align: 'center', bold: true, bg: '#eef2f7', size: 11 },
+              { text: '{{exec_date}}', align: 'center' }
+            ]
+          },
+          {
+            type: 'data',
+            height: 96,
+            cells: [
+              { text: '问题描述', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{problem}}', align: 'left', span: 7 },
+              { text: '经验教训总结', align: 'center', bold: true, bg: '#eef2f7', span: 4 }
+            ]
+          },
+          {
+            type: 'data',
+            height: 110,
+            cells: [
+              { text: '小组主要成员', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{members}}', align: 'center', span: 7 },
+              { text: '{{lesson}}', align: 'left', span: 4 }
+            ]
+          },
+          {
+            type: 'data',
+            height: 40,
+            cells: [
+              { text: '推广主要部门', align: 'center', bold: true, bg: '#eef2f7' },
+              { text: '{{promote_depts}}', align: 'center', span: 11 }
+            ]
+          },
+          {
+            type: 'data',
+            height: 30,
+            cells: [
+              { text: '初始状态', align: 'center', bold: true, bg: '#eef2f7', span: 4 },
+              { text: '优化后状态1', align: 'center', bold: true, bg: '#eef2f7', span: 4 },
+              { text: '优化后状态2', align: 'center', bold: true, bg: '#eef2f7', span: 4 }
+            ]
+          },
+          {
+            type: 'data',
+            height: 240,
+            cells: [
+              { text: '{{img_before}}', span: 4 },
+              { text: '{{img_after1}}', span: 4 },
+              { text: '{{img_after2}}', span: 4 }
+            ]
+          }
+        ]
+      }
     })
   ])
 

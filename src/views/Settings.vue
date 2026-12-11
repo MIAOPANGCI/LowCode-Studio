@@ -255,6 +255,49 @@
                     <span class="tiny muted">数据行会按记录重复，单元格里写 <code class="mono">{{ fieldTokenHint }}</code> 取值</span>
                   </div>
 
+                  <div class="row" style="gap: 10px; align-items: center; margin-bottom: 8px">
+                    <span class="tiny muted">列宽比例</span>
+                    <el-input
+                      v-model="widthsText"
+                      size="small"
+                      style="width: 240px"
+                      placeholder="例如 1,1,1,2,2,2,2,2,1,1,1,1"
+                      @change="onWidthsChange"
+                    />
+                    <span class="tiny muted">按列填写数字，越大越宽</span>
+                    <span class="tiny muted" style="margin-left: 6px">字号</span>
+                    <el-input-number
+                      v-model="tmplForm.grid.fontSize"
+                      size="small"
+                      :min="8"
+                      :max="20"
+                      :step="0.5"
+                      controls-position="right"
+                      style="width: 92px"
+                    />
+                  </div>
+
+                  <div v-if="focusedCell && curCell" class="cell-toolbar">
+                    <span class="tiny muted">第 {{ focusedCell.i + 1 }} 行 · 第 {{ focusedCell.ci + 1 }} 列</span>
+                    <el-button-group size="small">
+                      <el-button :type="curCell.align === 'left' ? 'primary' : ''" @click="setCell({ align: 'left' })">左</el-button>
+                      <el-button :type="!curCell.align || curCell.align === 'center' ? 'primary' : ''" @click="setCell({ align: 'center' })">中</el-button>
+                      <el-button :type="curCell.align === 'right' ? 'primary' : ''" @click="setCell({ align: 'right' })">右</el-button>
+                    </el-button-group>
+                    <el-button size="small" :type="curCell.bold ? 'primary' : ''" @click="toggleCell('bold')">加粗</el-button>
+                    <el-select v-model="fontSize" size="small" style="width: 86px" placeholder="字号" @change="setCell({ size: fontSize })">
+                      <el-option label="默认" :value="null" />
+                      <el-option label="13 px" :value="13" />
+                      <el-option label="16 px" :value="16" />
+                      <el-option label="18 px" :value="18" />
+                      <el-option label="22 px" :value="22" />
+                    </el-select>
+                    <el-color-picker v-model="bgColor" size="small" title="底色" @change="setCell({ bg: bgColor })" />
+                    <el-button size="small" @click="mergeRight">合并右格</el-button>
+                    <el-button size="small" @click="splitCell">拆分</el-button>
+                    <el-button size="small" text @click="clearCellStyle">清除样式</el-button>
+                  </div>
+
                   <div class="grid-rows">
                     <div v-for="(r, i) in tmplForm.grid.rows" :key="i" class="grid-row">
                       <el-select v-model="r.type" size="small" style="width: 96px" @change="onGridRowType(r)">
@@ -266,7 +309,7 @@
 
                       <el-input
                         v-if="r.type === 'title' || r.type === 'footer'"
-                        v-model="r.cells[0]"
+                        v-model="r.cells[0].text"
                         size="small"
                         class="grow"
                         :placeholder="r.type === 'title' ? '大标题，例如 供货合同' : '页脚，例如 打印人：{{created_by}}'"
@@ -276,7 +319,7 @@
                         <el-input
                           v-for="ci in tmplForm.grid.cols"
                           :key="ci"
-                          v-model="r.cells[ci - 1]"
+                          v-model="r.cells[ci - 1].text"
                           size="small"
                           class="grow"
                           :placeholder="r.type === 'header' ? '表头文字' : '{{字段}}'"
@@ -284,6 +327,17 @@
                         />
                       </template>
 
+                      <el-input-number
+                        v-model="r.height"
+                        size="small"
+                        :min="0"
+                        :max="800"
+                        :step="10"
+                        controls-position="right"
+                        placeholder="行高"
+                        style="width: 82px"
+                        title="行高（px），留空自动"
+                      />
                       <div class="grid-ops">
                         <el-button link :disabled="i === 0" @click="moveGridRow(i, -1)"><el-icon><Top /></el-icon></el-button>
                         <el-button link :disabled="i === tmplForm.grid.rows.length - 1" @click="moveGridRow(i, 1)">
@@ -354,7 +408,7 @@
           </template>
         </el-dialog>
 
-        <el-dialog v-model="previewDlg" title="模板预览（前 5 条记录）" width="940px" top="5vh">
+        <el-dialog v-model="previewDlg" title="模板预览（前 5 条记录）" width="1120px" top="4vh">
           <iframe :srcdoc="previewHtml" class="preview-frame" />
           <template #footer>
             <el-button @click="previewDlg = false">关闭</el-button>
@@ -792,7 +846,7 @@ const collections = ref([])
 const templates = ref([])
 const tmplDlg = ref(false)
 const editingTemplate = ref(null)
-const blankGrid = () => ({ cols: 4, rows: [] })
+const blankGrid = () => ({ cols: 4, rows: [], widths: null, fontSize: 12.5 })
 const tmplForm = reactive({
   name: '',
   collection_name: '',
@@ -807,6 +861,68 @@ const tmplForm = reactive({
 
 /* 版式编辑器 */
 const fieldTokenHint = '{{字段}}'
+const widthsText = ref('')
+const bgColor = ref('')
+const fontSize = ref(null)
+
+const curCell = computed(() => {
+  const f = focusedCell.value
+  if (!f) return null
+  const row = tmplForm.grid.rows[f.i]
+  return row ? row.cells[f.ci] || null : null
+})
+
+function setCell(patch) {
+  if (!curCell.value) return
+  Object.assign(curCell.value, patch)
+}
+
+function toggleCell(key) {
+  if (!curCell.value) return
+  curCell.value[key] = !curCell.value[key]
+}
+
+function clearCellStyle() {
+  if (!curCell.value) return
+  delete curCell.value.align
+  delete curCell.value.bold
+  delete curCell.value.size
+  delete curCell.value.bg
+  delete curCell.value.color
+  bgColor.value = ''
+  fontSize.value = null
+}
+
+/** 把当前格与右边一格合并（colspan +1，删掉右边那格） */
+function mergeRight() {
+  const f = focusedCell.value
+  if (!f) return
+  const row = tmplForm.grid.rows[f.i]
+  if (!row || row.cells.length <= f.ci + 1) return ElMessage.warning('右边没有可合并的单元格')
+  row.cells[f.ci].span = (Number(row.cells[f.ci].span) || 1) + (Number(row.cells[f.ci + 1].span) || 1)
+  row.cells.splice(f.ci + 1, 1)
+}
+
+/** 拆分：colspan 减 1，后面补一个空格 */
+function splitCell() {
+  const f = focusedCell.value
+  if (!f) return
+  const row = tmplForm.grid.rows[f.i]
+  const cell = row?.cells[f.ci]
+  if (!cell) return
+  const span = Number(cell.span) || 1
+  if (span <= 1) return ElMessage.warning('该单元格没有合并')
+  cell.span = span - 1
+  row.cells.splice(f.ci + 1, 0, { text: '' })
+}
+
+function onWidthsChange() {
+  const arr = widthsText.value
+    .split(/[,，\s]+/)
+    .map((x) => Number(x))
+    .filter((x) => Number.isFinite(x) && x > 0)
+  tmplForm.grid.widths = arr.length ? arr : null
+}
 const tmplFields = ref([])
 const gridChildFields = ref({})
 const openGroups = ref(['__base'])
@@ -842,11 +958,17 @@ function cellCountOf(type) {
   return type === 'title' || type === 'footer' ? 1 : tmplForm.grid.cols
 }
 
+function cellObj(c) {
+  if (c === null || c === undefined) return { text: '' }
+  if (typeof c === 'string' || typeof c === 'number') return { text: String(c) }
+  return { ...c, text: String(c.text ?? '') }
+}
+
 function normalizeRow(row) {
   const n = cellCountOf(row.type)
   const cells = Array.isArray(row.cells) ? row.cells.slice(0, n) : []
-  while (cells.length < n) cells.push('')
-  row.cells = cells
+  while (cells.length < n) cells.push({ text: '' })
+  row.cells = cells.map(cellObj)
 }
 
 function normalizeGrid() {
@@ -875,8 +997,8 @@ function fillGridAuto() {
   if (!fields.length) return ElMessage.warning('请先选择数据表')
   tmplForm.grid.cols = Math.min(fields.length, 6)
   const picked = fields.slice(0, tmplForm.grid.cols)
-  const header = { type: 'header', cells: picked.map((f) => f.title) }
-  const data = { type: 'data', cells: picked.map((f) => `{{${f.name}}}`) }
+  const header = { type: 'header', cells: picked.map((f) => ({ text: f.title })) }
+  const data = { type: 'data', cells: picked.map((f) => ({ text: `{{${f.name}}}` })) }
   const keep = tmplForm.grid.rows.filter((r) => r.type === 'title' || r.type === 'footer')
   tmplForm.grid.rows = [...keep.filter((r) => r.type === 'title'), header, data, ...keep.filter((r) => r.type === 'footer')]
   ElMessage.success(`已按前 ${picked.length} 个字段生成`)
@@ -892,7 +1014,16 @@ function buildTemplateConfig() {
     columns: tmplForm.columns.filter((c) => c.checked).map((c) => ({ field: c.field, title: c.header || c.title }))
   }
   if (tmplForm.layout === 'grid') {
-    base.grid = { cols: tmplForm.grid.cols, rows: tmplForm.grid.rows.map((r) => ({ type: r.type, cells: [...r.cells] })) }
+    base.grid = {
+      cols: tmplForm.grid.cols,
+      fontSize: tmplForm.grid.fontSize || null,
+      widths: tmplForm.grid.widths || null,
+      rows: tmplForm.grid.rows.map((r) => ({
+        type: r.type,
+        height: r.height || undefined,
+        cells: r.cells.map((c) => ({ ...c }))
+      }))
+    }
   }
   return base
 }
@@ -948,6 +1079,9 @@ async function openTemplate(row) {
     grid: blankGrid()
   })
   focusedCell.value = null
+  widthsText.value = ''
+  bgColor.value = ''
+  fontSize.value = null
   tmplFields.value = []
   gridChildFields.value = {}
   if (row) {
@@ -960,10 +1094,20 @@ async function openTemplate(row) {
       fileName: row.config.fileName || '',
       layout: row.config.layout === 'grid' ? 'grid' : 'table',
       grid: row.config.grid?.rows?.length
-        ? { cols: row.config.grid.cols || 4, rows: row.config.grid.rows.map((r) => ({ type: r.type, cells: [...(r.cells || [])] })) }
+        ? {
+            cols: row.config.grid.cols || 4,
+            fontSize: row.config.grid.fontSize || 12.5,
+            widths: row.config.grid.widths || null,
+            rows: row.config.grid.rows.map((r) => ({
+              type: r.type,
+              height: r.height || undefined,
+              cells: (r.cells || []).map(cellObj)
+            }))
+          }
         : blankGrid(),
       columns: []
     })
+    widthsText.value = Array.isArray(row.config.grid?.widths) ? row.config.grid.widths.join(',') : ''
     await loadTmplFields(row.collection_name)
     const fields = await api.fields(row.collection_name)
     const picked = row.config.columns || []
@@ -982,10 +1126,10 @@ async function onTmplCollection(name) {
   if (!tmplForm.grid.rows.length) {
     tmplForm.grid.cols = 4
     tmplForm.grid.rows = [
-      { type: 'title', cells: [tmplForm.title || ''] },
-      { type: 'header', cells: ['', '', '', ''] },
-      { type: 'data', cells: ['', '', '', ''] },
-      { type: 'footer', cells: ['打印人：{{created_by}}'] }
+      { type: 'title', cells: [{ text: tmplForm.title || '' }] },
+      { type: 'header', cells: [{ text: '' }, { text: '' }, { text: '' }, { text: '' }] },
+      { type: 'data', cells: [{ text: '' }, { text: '' }, { text: '' }, { text: '' }] },
+      { type: 'footer', cells: [{ text: '打印人：{{created_by}}' }] }
     ]
   }
 }
@@ -1267,6 +1411,11 @@ onMounted(async () => {
 .tmpl-col { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); }
 .update-box { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
 .commit-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.cell-toolbar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 8px 10px; margin-bottom: 8px; border-radius: 9px;
+  background: var(--primary-soft); border: 1px solid var(--primary-line);
+}
 .grid-editor { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 14px; width: 100%; }
 .grid-main { min-width: 0; }
 .grid-rows { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow: auto; padding-right: 2px; }
@@ -1289,7 +1438,7 @@ onMounted(async () => {
 .field-chip .mono { font-size: 10.5px; color: var(--text-3); }
 .field-chip:hover .mono { color: var(--primary); }
 .preview-frame {
-  width: 100%; height: 620px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
+  width: 100%; height: 700px; border: 1px solid var(--line); border-radius: 10px; background: #fff;
 }
 .server-urls { margin-top: 6px; padding: 12px; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--panel-2); }
 .server-url { display: block; font-size: 12.5px; color: var(--primary); text-decoration: none; padding: 3px 0; }
