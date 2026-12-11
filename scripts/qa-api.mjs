@@ -203,6 +203,31 @@ log('第二条记录', c2.status === 200, String(c2.data.id))
 const c3 = await req('POST', '/api/data/qa_all', { title: 'ZZZ 记录三', progress: 10, price: 100 })
 log('第三条记录', c3.status === 200, String(c3.data.id))
 
+/* ---------------------- 3.1 自动编号：位数 / 日期格式 --------------------- */
+await req('DELETE', '/api/collections/qa_fmt')
+await req('POST', '/api/collections', { name: 'qa_fmt', title: 'QA 编号格式' })
+await req('POST', '/api/collections/qa_fmt/fields', { name: 'title', title: '标题', type: 'string' })
+await req('POST', '/api/collections/qa_fmt/fields', {
+  name: 'code_slash', title: '斜杠日期', type: 'auto_number', config: { prefix: 'S', digits: 4, dateFormat: 'YYYY/MM/DD' }
+})
+await req('POST', '/api/collections/qa_fmt/fields', {
+  name: 'code_yymm', title: '两位年月', type: 'auto_number', config: { prefix: 'T', digits: 2, dateFormat: 'YYMM' }
+})
+await req('POST', '/api/collections/qa_fmt/fields', {
+  name: 'code_none', title: '无日期', type: 'auto_number', config: { prefix: 'N', digits: 3, dateFormat: '' }
+})
+await req('POST', '/api/collections/qa_fmt/fields', {
+  name: 'code_legacy', title: '旧配置', type: 'auto_number', config: { prefix: 'L', dateMode: 'yyyy' }
+})
+const fmtRec = (await req('POST', '/api/data/qa_fmt', { title: 'fmt' })).data
+log('日期格式 YYYY/MM/DD', /^S-\d{4}\/\d{2}\/\d{2}-\d{4}$/.test(fmtRec.code_slash || ''), fmtRec.code_slash)
+log('日期格式 YYMM + 2 位序号', /^T-\d{4}-\d{2}$/.test(fmtRec.code_yymm || ''), fmtRec.code_yymm)
+log('不要日期（连续编号）', /^N-\d{3}$/.test(fmtRec.code_none || ''), fmtRec.code_none)
+log('旧 dateMode 兼容', /^L-\d{4}-\d{4}$/.test(fmtRec.code_legacy || ''), fmtRec.code_legacy)
+const fmtRec2 = (await req('POST', '/api/data/qa_fmt', { title: 'fmt2' })).data
+log('序号递增', Number(String(fmtRec2.code_none).slice(-3)) === Number(String(fmtRec.code_none).slice(-3)) + 1, `${fmtRec.code_none} → ${fmtRec2.code_none}`)
+await req('DELETE', '/api/collections/qa_fmt')
+
 /* ------------------------------ 4 校验 ---------------------------------- */
 const v1 = await req('POST', '/api/data/qa_all', { summary: '缺标题' })
 log('必填校验', v1.status === 422 && /必填/.test(v1.data.error || ''), v1.data.error)

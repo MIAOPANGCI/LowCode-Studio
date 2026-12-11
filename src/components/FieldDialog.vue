@@ -132,7 +132,7 @@
       </template>
 
       <div class="form-grid">
-        <el-form-item label="默认值">
+        <el-form-item v-if="showDefault" label="默认值">
           <el-select v-if="form.type === 'boolean'" v-model="form.default_value" style="width: 100%">
             <el-option label="是（true）" value="true" />
             <el-option label="否（false）" value="false" />
@@ -146,10 +146,46 @@
           >
             <el-option v-for="o in form.options" :key="o.value" :label="o.label" :value="o.value" />
           </el-select>
+          <el-select
+            v-else-if="form.type === 'multiselect'"
+            v-model="defaultMulti"
+            multiple
+            clearable
+            placeholder="不设置"
+            style="width: 100%"
+            @change="form.default_value = JSON.stringify(defaultMulti)"
+          >
+            <el-option v-for="o in form.options" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+          <el-date-picker
+            v-else-if="form.type === 'date'"
+            v-model="form.default_value"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="不设置"
+            style="width: 100%"
+          />
+          <el-date-picker
+            v-else-if="form.type === 'datetime'"
+            v-model="form.default_value"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm:ss"
+            placeholder="不设置"
+            style="width: 100%"
+          />
+          <el-color-picker
+            v-else-if="form.type === 'color'"
+            v-model="form.default_value"
+            show-alpha
+          />
           <el-input v-else v-model="form.default_value" placeholder="不设置" />
         </el-form-item>
-        <el-form-item label="占位提示">
+        <el-form-item v-if="showPlaceholder" label="占位提示">
           <el-input v-model="form.placeholder" placeholder="请输入…" />
+        </el-form-item>
+        <el-form-item v-if="form.type === 'rating'" label="最多几颗星">
+          <el-input-number v-model="ratingMax" :min="3" :max="10" controls-position="right" />
+          <div class="tiny muted" style="margin-top: 4px">默认 5 颗，最多 10 颗</div>
         </el-form-item>
       </div>
 
@@ -174,22 +210,34 @@
             <div class="tiny muted" style="margin-top: 4px">不足补 0：3 位 → 001；4 位 → 0001</div>
           </el-form-item>
         </div>
-        <el-form-item label="日期段">
-          <el-select v-model="numberCfg.dateMode" style="width: 100%">
-            <el-option label="含年月日（20261211）" value="yyyymmdd" />
-            <el-option label="含年月（202612）" value="yyyymm" />
-            <el-option label="只含年（2026）" value="yyyy" />
-            <el-option label="不含日期（全程连续编号）" value="none" />
+        <el-form-item label="日期格式">
+          <el-select v-model="numberCfg.datePreset" style="width: 100%">
+            <el-option label="年-月-日（20261211）" value="YYYYMMDD" />
+            <el-option label="年-月（202612）" value="YYYYMM" />
+            <el-option label="只含年（2026）" value="YYYY" />
+            <el-option label="两位年-月-日（261211）" value="YYMMDD" />
+            <el-option label="两位年-月（2612）" value="YYMM" />
+            <el-option label="月-日（1211）" value="MMDD" />
+            <el-option label="带分隔符（2026/12/11）" value="YYYY/MM/DD" />
+            <el-option label="自定义格式" value="custom" />
+            <el-option label="不要日期（全程连续编号）" value="none" />
           </el-select>
+          <el-input
+            v-if="numberCfg.datePreset === 'custom'"
+            v-model="numberCfg.customFormat"
+            placeholder="组合 YYYY / YY / MM / DD，可用 - _ / 分隔，如 YYYY-MM"
+            style="margin-top: 8px"
+            maxlength="20"
+          />
           <div class="tiny muted" style="margin-top: 4px">
-            选了日期段，序号会在该周期内从 1 重新计；不含日期则一直往上加
+            序号在「日期段 + 位数」相同的编号里递增；不要日期则整表一直往上加
           </div>
         </el-form-item>
       </template>
 
       <div v-if="!isAuto" class="row" style="gap: 24px; margin: 4px 0 18px">
         <el-checkbox v-model="form.required">必填字段</el-checkbox>
-        <el-checkbox v-model="form.unique_flag" :disabled="['image', 'file', 'json', 'text'].includes(form.type)">
+        <el-checkbox v-model="form.unique_flag" :disabled="uniqueDisabled">
           值唯一
         </el-checkbox>
       </div>
@@ -248,21 +296,40 @@ const blank = () => ({
 const form = reactive(blank())
 const rulesForm = ref({ list: [], visibleWhen: '', requiredWhen: '', disabledWhen: '', computed: '' })
 const lookup = reactive({ source: '', matchLocal: '', matchTarget: 'id', sourceField: '' })
-const numberCfg = reactive({ prefix: 'NO', digits: 4, dateMode: 'yyyymmdd' })
+const PRESET_DATE = ['YYYYMMDD', 'YYYYMM', 'YYYY', 'YYMMDD', 'YYMM', 'MMDD', 'YYYY/MM/DD']
+const numberCfg = reactive({ prefix: 'NO', digits: 4, datePreset: 'YYYYMMDD', customFormat: '' })
+const defaultMulti = ref([])
+const ratingMax = ref(5)
+
+const HIDE_DEFAULT = ['auto_number', 'lookup', 'image', 'file', 'json']
+const HIDE_PLACEHOLDER = ['boolean', 'color', 'rating', 'progress', 'duration', 'json', 'image', 'file', 'lookup', 'auto_number']
+const showDefault = computed(() => !HIDE_DEFAULT.includes(form.type))
+const showPlaceholder = computed(() => !HIDE_PLACEHOLDER.includes(form.type))
+const uniqueDisabled = computed(() =>
+  ['image', 'file', 'json', 'text', 'richtext', 'multiselect', 'users', 'lookup', 'auto_number'].includes(form.type)
+)
+
+/** 与服务端一致的日期格式渲染，用于实时预览 */
+function renderDateFormat(fmt, d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0')
+  return String(fmt || '')
+    .replace(/YYYY/gi, String(d.getFullYear()))
+    .replace(/YY/gi, p(d.getFullYear() % 100))
+    .replace(/MM/gi, p(d.getMonth() + 1))
+    .replace(/DD/gi, p(d.getDate()))
+    .replace(/[^0-9\-_/.]/g, '')
+}
+
+const effectiveDateFormat = computed(() => {
+  if (numberCfg.datePreset === 'none') return ''
+  if (numberCfg.datePreset === 'custom') return numberCfg.customFormat || ''
+  return numberCfg.datePreset
+})
 
 const numberExample = computed(() => {
   const prefix = (numberCfg.prefix || 'NO').toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'NO'
   const digits = Math.min(Math.max(Number(numberCfg.digits) || 4, 1), 10)
-  const d = new Date()
-  const p = (n) => String(n).padStart(2, '0')
-  const datePart =
-    numberCfg.dateMode === 'none'
-      ? ''
-      : numberCfg.dateMode === 'yyyy'
-        ? String(d.getFullYear())
-        : numberCfg.dateMode === 'yyyymm'
-          ? `${d.getFullYear()}${p(d.getMonth() + 1)}`
-          : `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`
+  const datePart = renderDateFormat(effectiveDateFormat.value)
   return `${prefix}-${datePart ? datePart + '-' : ''}${'1'.padStart(digits, '0')}`
 })
 const sourceFields = ref([])
@@ -281,7 +348,10 @@ watch(
     Object.assign(form, blank())
     numberCfg.prefix = 'NO'
     numberCfg.digits = 4
-    numberCfg.dateMode = 'yyyymmdd'
+    numberCfg.datePreset = 'YYYYMMDD'
+    numberCfg.customFormat = ''
+    defaultMulti.value = []
+    ratingMax.value = 5
     Object.assign(lookup, { source: '', matchLocal: '', matchTarget: 'id', sourceField: '' })
     const f = props.field
     if (f) {
@@ -301,8 +371,24 @@ watch(
         const cfg = f.config || {}
         numberCfg.prefix = cfg.prefix || 'NO'
         numberCfg.digits = Number(cfg.digits) || 4
-        numberCfg.dateMode = cfg.dateMode || 'yyyymmdd'
+        const legacy = { yyyymmdd: 'YYYYMMDD', yyyymm: 'YYYYMM', yyyy: 'YYYY', none: '' }[cfg.dateMode]
+        const fmt = typeof cfg.dateFormat === 'string' ? cfg.dateFormat : legacy !== undefined ? legacy : 'YYYYMMDD'
+        if (fmt === '') numberCfg.datePreset = 'none'
+        else if (PRESET_DATE.includes(fmt)) numberCfg.datePreset = fmt
+        else {
+          numberCfg.datePreset = 'custom'
+          numberCfg.customFormat = fmt
+        }
       }
+      if (f.type === 'multiselect') {
+        try {
+          const v = JSON.parse(f.default_value || '[]')
+          defaultMulti.value = Array.isArray(v) ? v : []
+        } catch {
+          defaultMulti.value = []
+        }
+      }
+      if (f.type === 'rating') ratingMax.value = Number(f.config?.max) || 5
       if (f.type === 'lookup') {
         const cfg = f.config || {}
         Object.assign(lookup, {
@@ -372,15 +458,29 @@ async function save() {
   for (const k of ['visibleWhen', 'requiredWhen', 'disabledWhen', 'computed']) {
     if (r[k] && r[k].trim()) rules[k] = r[k].trim()
   }
+  if (form.type === 'rating') {
+    form.config = { ...(form.config || {}), max: Math.min(Math.max(Number(ratingMax.value) || 5, 3), 10) }
+  }
+  if (form.type === 'multiselect' && defaultMulti.value.length) {
+    form.default_value = JSON.stringify(defaultMulti.value)
+  }
   if (form.type === 'auto_number') {
     const prefix = String(numberCfg.prefix || 'NO').trim().toUpperCase()
     if (!/^[A-Z0-9_-]{1,12}$/.test(prefix)) {
       return ElMessage.warning('前缀只能用字母、数字、下划线，1–12 位')
     }
+    const fmt = String(effectiveDateFormat.value || '').trim()
+    if (fmt && !/(YYYY|YY|MM|DD)/i.test(fmt)) {
+      return ElMessage.warning('日期格式里至少要有一个 YYYY / YY / MM / DD')
+    }
+    if (fmt && /[^0-9\-_/.YMD]/i.test(fmt)) {
+      return ElMessage.warning('日期格式只能用 YYYY、YY、MM、DD 和 - _ / . 这些字符')
+    }
     form.config = {
+      ...(form.config || {}),
       prefix,
       digits: Math.min(Math.max(Number(numberCfg.digits) || 4, 1), 10),
-      dateMode: numberCfg.dateMode || 'yyyymmdd'
+      dateFormat: fmt
     }
   }
   if (form.type === 'lookup') {

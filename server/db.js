@@ -527,8 +527,9 @@ export async function validateRecord(fields, payload, { partial = false, id = nu
     if (f.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v))) {
       errors.push(`「${f.title}」邮箱格式不正确`)
     }
-    if (f.type === 'rating' && (Number(v) < 0 || Number(v) > 5)) {
-      errors.push(`「${f.title}」评分需在 0-5 之间`)
+    if (f.type === 'rating') {
+      const maxRating = Math.min(Math.max(Number(f.config?.max) || 5, 1), 10)
+      if (Number(v) < 0 || Number(v) > maxRating) errors.push(`「${f.title}」评分需在 0-${maxRating} 之间`)
     }
     if (f.type === 'progress' && (Number(v) < 0 || Number(v) > 100)) {
       errors.push(`「${f.title}」需在 0-100 之间`)

@@ -81,6 +81,7 @@
           <el-rate
             v-else-if="f.type === 'rating'"
             v-model="form[f.name]"
+            :max="Number(f.config?.max) || 5"
             :disabled="isDisabled(f)"
             show-score
             score-template="{value} 星"

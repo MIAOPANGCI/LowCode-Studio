@@ -144,7 +144,7 @@ const ruleState = await ev(`(async () => {
   opt && opt.click()
   await new Promise(r => setTimeout(r, 700))
   const due = [...document.querySelectorAll('.el-dialog .el-form-item')].find(i => i.innerText.includes('交付日期'))
-  return { required: !!due?.querySelector('.is-required'), text: due?.innerText?.slice(0, 20) }
+  return { required: !!due?.classList?.contains('is-required'), text: due?.innerText?.slice(0, 20) }
 })()`)
 if (ruleState.err) note('联动规则', ruleState.err)
 else if (!ruleState.required) note('联动规则', '选了「加急」标签，交付日期没有变必填')
@@ -160,11 +160,11 @@ await sleep(600)
 resetErrors()
 // 搜索
 await ev(`(() => {
-  const inp = document.querySelector('.card-head input, .el-input__inner')
+  const inp = [...document.querySelectorAll('input')].find(i => (i.placeholder || '').includes('搜索')) || document.querySelector('.card-head input')
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
   setter.call(inp, 'A 型')
   inp.dispatchEvent(new Event('input', { bubbles: true }))
-  inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  inp.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }))
   return true
 })()`)
 await sleep(1500)

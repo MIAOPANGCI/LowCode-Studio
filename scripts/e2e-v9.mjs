@@ -144,8 +144,17 @@ await ev(`(() => {
   return !!target
 })()`)
 await sleep(800)
-const prefix = await ev(`document.body.innerText.includes('编号前缀')`)
-log('自动编号可配置前缀', prefix)
+const prefix = await ev(`(() => {
+  const d = [...document.querySelectorAll('.el-drawer')].find(x => x.offsetParent !== null)
+  if (!d) return { ok: false }
+  const labels = [...d.querySelectorAll('.el-form-item__label')].map(l => l.innerText.trim())
+  return {
+    ok: labels.includes('前缀') && labels.includes('序号位数') && labels.includes('日期格式'),
+    preview: d.querySelector('.number-preview')?.innerText.replace(/\s+/g, ' '),
+    formats: [...d.querySelectorAll('.el-select__selected-item, .el-select__placeholder')].map(x => x.innerText.trim())
+  }
+})()`)
+log('自动编号可配前缀/位数/日期格式', prefix.ok === true, JSON.stringify(prefix).slice(0, 120))
 await shot('v12-auto-number')
 
 ws.close()

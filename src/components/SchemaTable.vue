@@ -81,7 +81,13 @@
               <span class="swatch" :style="{ background: row[f.name] }" />
               <span class="tiny mono">{{ row[f.name] }}</span>
             </span>
-            <el-rate v-else-if="f.type === 'rating'" :model-value="Number(row[f.name]) || 0" disabled size="small" />
+            <el-rate
+              v-else-if="f.type === 'rating'"
+              :model-value="Number(row[f.name]) || 0"
+              :max="Number(f.config?.max) || 5"
+              disabled
+              size="small"
+            />
             <div v-else-if="f.type === 'progress'" style="width: 100%; max-width: 150px">
               <el-progress
                 :percentage="Number(row[f.name]) || 0"

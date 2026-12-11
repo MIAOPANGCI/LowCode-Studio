@@ -237,11 +237,25 @@ export async function getRecord(collectionName, id) {
 
 /* ------------------------------ 自动编号 ------------------------------- */
 
+/** 把 YYYY/YY/MM/DD 按当前日期渲染成字符串（允许 - _ / . 作分隔） */
+export function renderDateFormat(fmt, date = new Date()) {
+  const p = (n) => String(n).padStart(2, '0')
+  const source = String(fmt || '').trim()
+  return source
+    .replace(/YYYY/gi, String(date.getFullYear()))
+    .replace(/YY/gi, p(date.getFullYear() % 100))
+    .replace(/MM/gi, p(date.getMonth() + 1))
+    .replace(/DD/gi, p(date.getDate()))
+    .replace(/[^0-9\-_/.\s]/g, '')
+    .trim()
+}
+
 /**
  * 生成自动编号。配置项（字段 config）：
  *   prefix   前缀，字母/数字/下划线，默认 NO
  *   digits   序号位数，不足补零，默认 4
- *   dateMode 日期段：yyyymmdd（默认）/ yyyymm / yyyy / none
+ *   dateFormat 日期段格式：YYYYMMDD（默认）/ YYYYMM / YYYY / YYMMDD / YYMM / MMDD / 空=不含日期
+ *             也兼容旧的 dateMode：yyyymmdd / yyyymm / yyyy / none
  * 例：prefix=HT, digits=3, dateMode=yyyymmdd → HT-20261211-001
  */
 async function nextAutoNumber(collectionName, field, drv) {
@@ -251,18 +265,12 @@ async function nextAutoNumber(collectionName, field, drv) {
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '') || 'NO'
   const digits = Math.min(Math.max(Number(cfg.digits) || 4, 1), 10)
-  const dateMode = ['yyyymmdd', 'yyyymm', 'yyyy', 'none'].includes(cfg.dateMode) ? cfg.dateMode : 'yyyymmdd'
+  const legacyMode = { yyyymmdd: 'YYYYMMDD', yyyymm: 'YYYYMM', yyyy: 'YYYY', none: '' }[cfg.dateMode]
+  // 显式配置 dateFormat（包括空字符串=不要日期）优先，其次兼容旧的 dateMode
+  const hasFormat = Object.prototype.hasOwnProperty.call(cfg, 'dateFormat') && typeof cfg.dateFormat === 'string'
+  const dateFormat = hasFormat ? cfg.dateFormat : legacyMode !== undefined ? legacyMode : 'YYYYMMDD'
 
-  const now = new Date()
-  const pad = (n) => String(n).padStart(2, '0')
-  const datePart =
-    dateMode === 'none'
-      ? ''
-      : dateMode === 'yyyy'
-        ? String(now.getFullYear())
-        : dateMode === 'yyyymm'
-          ? `${now.getFullYear()}${pad(now.getMonth() + 1)}`
-          : `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`
+  const datePart = renderDateFormat(dateFormat)
 
   const head = datePart ? `${prefix}-${datePart}-` : `${prefix}-`
   const table = drv.quote(tableOf(collectionName))
