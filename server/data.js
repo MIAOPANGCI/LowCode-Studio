@@ -237,27 +237,52 @@ export async function getRecord(collectionName, id) {
 
 /* ------------------------------ 自动编号 ------------------------------- */
 
-/** 生成「前缀-YYYYMMDD-0001」形式的编号；同一天同表内递增 */
-async function nextAutoNumber(collectionName, field, drv, snapshot) {
+/**
+ * 生成自动编号。配置项（字段 config）：
+ *   prefix   前缀，字母/数字/下划线，默认 NO
+ *   digits   序号位数，不足补零，默认 4
+ *   dateMode 日期段：yyyymmdd（默认）/ yyyymm / yyyy / none
+ * 例：prefix=HT, digits=3, dateMode=yyyymmdd → HT-20261211-001
+ */
+async function nextAutoNumber(collectionName, field, drv) {
   const cfg = typeof field.config === 'string' ? parseJSON(field.config, {}) : field.config || {}
-  const prefix = String(cfg.prefix || 'NO').trim().toUpperCase() || 'NO'
+  const prefix = String(cfg.prefix || 'NO')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '') || 'NO'
+  const digits = Math.min(Math.max(Number(cfg.digits) || 4, 1), 10)
+  const dateMode = ['yyyymmdd', 'yyyymm', 'yyyy', 'none'].includes(cfg.dateMode) ? cfg.dateMode : 'yyyymmdd'
+
   const now = new Date()
   const pad = (n) => String(n).padStart(2, '0')
-  const head = `${prefix}-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-`
+  const datePart =
+    dateMode === 'none'
+      ? ''
+      : dateMode === 'yyyy'
+        ? String(now.getFullYear())
+        : dateMode === 'yyyymm'
+          ? `${now.getFullYear()}${pad(now.getMonth() + 1)}`
+          : `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`
+
+  const head = datePart ? `${prefix}-${datePart}-` : `${prefix}-`
   const table = drv.quote(tableOf(collectionName))
   const col = drv.quote(field.name)
-  let last = ''
+  const castType = drv.dialect === 'mysql' ? 'UNSIGNED' : drv.dialect === 'oracle' ? 'NUMBER' : 'INTEGER'
+
+  let maxSeq = 0
   try {
+    // 直接取序号的数值最大值，位数变化也不会算错
     const rows = await drv.query(
-      `SELECT ${col} AS v FROM ${table} WHERE ${col} LIKE ? ORDER BY ${col} DESC ${
-        drv.dialect === 'oracle' ? 'FETCH FIRST 1 ROWS ONLY' : 'LIMIT 1'
-      }`,
-      [`${head}%`]
+      `SELECT MAX(CAST(SUBSTR(${col}, ?) AS ${castType})) AS m FROM ${table} WHERE ${col} LIKE ?`,
+      [head.length + 1, `${head}%`]
     )
-    last = rows[0]?.v ?? rows[0]?.V ?? ''
-  } catch {}
-  const seq = last ? Number(String(last).slice(head.length)) + 1 : 1
-  return head + String(Number.isFinite(seq) && seq > 0 ? seq : 1).padStart(4, '0')
+    maxSeq = Number(rows[0]?.m ?? rows[0]?.M ?? 0) || 0
+  } catch {
+    maxSeq = 0
+  }
+
+  const seq = maxSeq + 1
+  return head + String(seq).padStart(digits, '0')
 }
 
 /* --------------------------------- 写 ---------------------------------- */

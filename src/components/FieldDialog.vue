@@ -157,13 +157,33 @@
         <div class="type-help" style="margin-bottom: 12px">
           <div class="th-title"><el-icon><Ticket /></el-icon>自动编号规则</div>
           <div class="th-desc">
-            新增记录时自动生成 <code class="mono">前缀-日期-序号</code>，例如 <code class="mono">HT-20261128-0001</code>。
-            编号由平台写入，表单里不可修改，列表可以显示与搜索。
+            新增记录时按「前缀 - 日期 - 序号」自动生成，表单里只读；现有编号不会被改写。
           </div>
         </div>
-        <el-form-item label="编号前缀">
-          <el-input v-model="numberCfg.prefix" placeholder="例如 HT、CG、NO" style="width: 220px" maxlength="12" />
-          <span class="tiny muted" style="margin-left: 10px">建议 2-4 个大写字母，同一天内自动递增</span>
+        <div class="number-preview">
+          <span class="tiny muted">下一张单号长这样</span>
+          <code class="mono">{{ numberExample }}</code>
+        </div>
+        <div class="form-grid">
+          <el-form-item label="前缀">
+            <el-input v-model="numberCfg.prefix" placeholder="例如 HT、CG、WL" maxlength="12" clearable />
+            <div class="tiny muted" style="margin-top: 4px">只允许字母、数字、下划线，自动转大写</div>
+          </el-form-item>
+          <el-form-item label="序号位数">
+            <el-input-number v-model="numberCfg.digits" :min="1" :max="10" controls-position="right" />
+            <div class="tiny muted" style="margin-top: 4px">不足补 0：3 位 → 001；4 位 → 0001</div>
+          </el-form-item>
+        </div>
+        <el-form-item label="日期段">
+          <el-select v-model="numberCfg.dateMode" style="width: 100%">
+            <el-option label="含年月日（20261211）" value="yyyymmdd" />
+            <el-option label="含年月（202612）" value="yyyymm" />
+            <el-option label="只含年（2026）" value="yyyy" />
+            <el-option label="不含日期（全程连续编号）" value="none" />
+          </el-select>
+          <div class="tiny muted" style="margin-top: 4px">
+            选了日期段，序号会在该周期内从 1 重新计；不含日期则一直往上加
+          </div>
         </el-form-item>
       </template>
 
@@ -228,7 +248,23 @@ const blank = () => ({
 const form = reactive(blank())
 const rulesForm = ref({ list: [], visibleWhen: '', requiredWhen: '', disabledWhen: '', computed: '' })
 const lookup = reactive({ source: '', matchLocal: '', matchTarget: 'id', sourceField: '' })
-const numberCfg = reactive({ prefix: 'NO' })
+const numberCfg = reactive({ prefix: 'NO', digits: 4, dateMode: 'yyyymmdd' })
+
+const numberExample = computed(() => {
+  const prefix = (numberCfg.prefix || 'NO').toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'NO'
+  const digits = Math.min(Math.max(Number(numberCfg.digits) || 4, 1), 10)
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  const datePart =
+    numberCfg.dateMode === 'none'
+      ? ''
+      : numberCfg.dateMode === 'yyyy'
+        ? String(d.getFullYear())
+        : numberCfg.dateMode === 'yyyymm'
+          ? `${d.getFullYear()}${p(d.getMonth() + 1)}`
+          : `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`
+  return `${prefix}-${datePart ? datePart + '-' : ''}${'1'.padStart(digits, '0')}`
+})
 const sourceFields = ref([])
 
 const isEdit = computed(() => !!props.field?.id)
@@ -244,6 +280,8 @@ watch(
     if (!v) return
     Object.assign(form, blank())
     numberCfg.prefix = 'NO'
+    numberCfg.digits = 4
+    numberCfg.dateMode = 'yyyymmdd'
     Object.assign(lookup, { source: '', matchLocal: '', matchTarget: 'id', sourceField: '' })
     const f = props.field
     if (f) {
@@ -259,7 +297,12 @@ watch(
         relation_target: f.relation_target || '',
         relation_multiple: !!f.relation_multiple
       })
-      if (f.type === 'auto_number' && f.config?.prefix) numberCfg.prefix = f.config.prefix
+      if (f.type === 'auto_number') {
+        const cfg = f.config || {}
+        numberCfg.prefix = cfg.prefix || 'NO'
+        numberCfg.digits = Number(cfg.digits) || 4
+        numberCfg.dateMode = cfg.dateMode || 'yyyymmdd'
+      }
       if (f.type === 'lookup') {
         const cfg = f.config || {}
         Object.assign(lookup, {
@@ -330,7 +373,15 @@ async function save() {
     if (r[k] && r[k].trim()) rules[k] = r[k].trim()
   }
   if (form.type === 'auto_number') {
-    form.config = { prefix: (numberCfg.prefix || 'NO').trim().toUpperCase() }
+    const prefix = String(numberCfg.prefix || 'NO').trim().toUpperCase()
+    if (!/^[A-Z0-9_-]{1,12}$/.test(prefix)) {
+      return ElMessage.warning('前缀只能用字母、数字、下划线，1–12 位')
+    }
+    form.config = {
+      prefix,
+      digits: Math.min(Math.max(Number(numberCfg.digits) || 4, 1), 10),
+      dateMode: numberCfg.dateMode || 'yyyymmdd'
+    }
   }
   if (form.type === 'lookup') {
     if (!lookup.source || !lookup.matchLocal || !lookup.matchTarget || !lookup.sourceField) {
@@ -359,6 +410,12 @@ async function save() {
 </script>
 
 <style scoped>
+.number-preview {
+  display: flex; align-items: center; gap: 10px;
+  margin: 2px 0 14px; padding: 10px 12px; border-radius: 9px;
+  background: var(--panel-2); border: 1px dashed var(--line-strong);
+}
+.number-preview code { font-size: 13.5px; color: var(--primary); font-weight: 600; letter-spacing: .5px; }
 .type-groups {
   width: 100%;
   max-height: 360px;
