@@ -19,6 +19,7 @@ const OPS = new Set([
   'ne',
   'like',
   'notlike',
+  'contains',
   'in',
   'notin',
   'gt',
@@ -27,7 +28,11 @@ const OPS = new Set([
   'lte',
   'between',
   'isnull',
-  'notnull'
+  'notnull',
+  'empty',
+  'notempty',
+  'truthy',
+  'falsy'
 ])
 const TEXTUAL = new Set([
   'string',
@@ -95,10 +100,28 @@ export async function buildWhere(collectionName, filter, q, drv) {
       if (!OPS.has(op)) op = 'eq'
       const v = spec.value
       const col = qid(key)
+      const fdef = fields.get(key)
       switch (op) {
-        case 'isnull':
-          clauses.push(`(${col} IS NULL OR ${col} = '')`)
+        /* 前端「包含」：多选/附件/关联按 JSON 值匹配，文本按子串 */
+        case 'contains': {
+          const jsonLike = fdef && ['multiselect', 'users', 'file', 'relation', 'json'].includes(fdef.type)
+          clauses.push(`${col} LIKE ?`)
+          params.push(jsonLike ? `%"${v ?? ''}"%` : `%${v ?? ''}%`)
           break
+        }
+        case 'empty':
+          clauses.push(`(${col} IS NULL OR ${col} = '' OR ${col} = '[]')`)
+          break
+        case 'notempty':
+          clauses.push(`(${col} IS NOT NULL AND ${col} <> '' AND ${col} <> '[]')`)
+          break
+        case 'truthy':
+          clauses.push(`(${col} = 1 OR ${col} = '1' OR ${col} = 'true')`)
+          break
+        case 'falsy':
+          clauses.push(`(${col} IS NULL OR ${col} = 0 OR ${col} = '0' OR ${col} = '' OR ${col} = 'false')`)
+          break
+        case 'isnull':
         case 'notnull':
           clauses.push(`(${col} IS NOT NULL AND ${col} <> '')`)
           break

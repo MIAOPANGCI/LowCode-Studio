@@ -13,7 +13,9 @@
           placeholder="搜索关键字"
           clearable
           style="width: 190px"
+          @keyup.enter="() => { page = 1; load() }"
           @change="() => { page = 1; load() }"
+          @clear="() => { page = 1; load() }"
         >
           <template #prefix><el-icon><Search /></el-icon></template>
         </el-input>
