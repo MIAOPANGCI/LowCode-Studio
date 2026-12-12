@@ -4,11 +4,15 @@
 
 对标 NocoBase 的「数据模型 + 区块 + 操作」三层结构。后端 Node + 内置 SQLite（零原生依赖），前端 Vue 3 + Element Plus。
 
-当前版本 **v0.2.13**，更新内容见 [CHANGELOG.md](./CHANGELOG.md)。
+当前版本 **v0.2.14**，更新内容见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ---
 
 ## 快速开始
+
+**Windows 用户**：双击 **`一键启动.bat`** 即可 —— 自动检测 Node、启动服务、打开浏览器；双击 **`一键停止.bat`** 停止。首次启动会在窗口里问监听地址与端口。
+
+命令行方式：
 
 ```bash
 npm install

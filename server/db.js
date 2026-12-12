@@ -240,6 +240,16 @@ export const AUTO_COLUMNS = {
 }
 export const isAutoType = (t) => !!FIELD_TYPES[t]?.auto
 
+/** 由平台填充、不需要（也不能）手填的字段：必填校验要跳过 */
+export const PLATFORM_FILLED = new Set([
+  'auto_number',
+  'lookup',
+  'created_at',
+  'updated_at',
+  'created_by',
+  'updated_by'
+])
+
 export const JSON_TYPES = new Set(['multiselect', 'json', 'file', 'users'])
 export const NUMERIC_TYPES = new Set(['number', 'money', 'percent', 'integer', 'rating', 'progress', 'duration'])
 
@@ -450,8 +460,11 @@ export function toDbValue(field, value) {
     case 'file':
     case 'users':
       return JSON.stringify(value)
-    case 'image':
-      return String(value)
+    case 'image': {
+      // 图片支持多张：统一存 JSON 数组，兼容只传一张字符串的老数据
+      const arr = Array.isArray(value) ? value : value ? [String(value)] : []
+      return JSON.stringify(arr.filter(Boolean))
+    }
     case 'relation':
       return field.relation_multiple
         ? JSON.stringify(Array.isArray(value) ? value : [value])
@@ -465,7 +478,7 @@ export function fromDbValue(field, value) {
   if (value === null || value === undefined) {
     if (field.type === 'boolean') return false
     if (field.type === 'file') return []
-    if (field.type === 'image') return ''
+    if (field.type === 'image') return []
     if (field.type === 'multiselect' || field.type === 'json' || field.type === 'users') return []
     if (field.type === 'relation' && field.relation_multiple) return []
     if (field.type === 'rating' || field.type === 'progress' || field.type === 'duration') return 0
@@ -480,19 +493,24 @@ export function fromDbValue(field, value) {
     case 'users':
       return parseJSON(value, [])
     case 'image': {
-      if (typeof value !== 'string') return value || ''
-      if (value.startsWith('"')) {
+      /* 多图：JSON 数组；兼容历史单张路径（"/uploads/x.png"）与旧 JSON 字符串 */
+      if (Array.isArray(value)) return value.filter(Boolean)
+      if (typeof value !== 'string') return value ? [value] : []
+      const raw = value.trim()
+      if (!raw) return []
+      if (raw.startsWith('[')) {
+        const arr = parseJSON(raw, [])
+        return (Array.isArray(arr) ? arr : []).map((x) => (x && typeof x === 'object' ? x.url : x)).filter(Boolean)
+      }
+      if (raw.startsWith('"')) {
         try {
-          return JSON.parse(value)
+          const one = JSON.parse(raw)
+          return one ? [one] : []
         } catch {
-          return value
+          return [raw]
         }
       }
-      if (value.startsWith('[')) {
-        const arr = parseJSON(value, [])
-        return arr[0]?.url || arr[0] || ''
-      }
-      return value
+      return [raw]
     }
     case 'relation':
       return field.relation_multiple ? parseJSON(value, []) : value
@@ -526,10 +544,15 @@ export async function validateRecord(fields, payload, { partial = false, id = nu
   const errors = []
   const data = {}
   for (const f of fields) {
-    if (isAutoType(f.type)) continue
     const has = Object.prototype.hasOwnProperty.call(payload, f.name)
     const v = payload[f.name]
     const empty = v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)
+
+    // 自动编号 / 自动取值 / 系统字段：不做必填校验；有值（如导入时指定）就带上
+    if (isAutoType(f.type) || PLATFORM_FILLED.has(f.type)) {
+      if (has && !empty) data[f.name] = v
+      continue
+    }
 
     if (!has) {
       if (!partial && f.required) errors.push(`「${f.title}」为必填项`)
@@ -558,6 +581,7 @@ export async function validateRecord(fields, payload, { partial = false, id = nu
     if (f.type === 'progress' && (Number(v) < 0 || Number(v) > 100)) {
       errors.push(`「${f.title}」需在 0-100 之间`)
     }
+    // 图片允许传字符串（自动当作一张），便于老接口与脚本调用
     if ((f.type === 'users' || f.type === 'multiselect' || f.type === 'file') && !Array.isArray(v)) {
       errors.push(`「${f.title}」应为数组`)
     }

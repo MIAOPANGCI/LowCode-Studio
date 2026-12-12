@@ -276,9 +276,11 @@
             <el-input-number v-model="uploadCfg.maxMb" :min="1" :max="50" controls-position="right" />
             <span class="tiny muted" style="margin-left: 8px">MB</span>
           </el-form-item>
-          <el-form-item v-if="form.type === 'file'" label="最多几个">
+          <el-form-item v-if="form.type === 'file' || form.type === 'image'" label="最多几个">
             <el-input-number v-model="uploadCfg.maxCount" :min="0" :max="50" controls-position="right" />
-            <div class="tiny muted" style="margin-top: 4px">0 表示不限</div>
+            <div class="tiny muted" style="margin-top: 4px">
+              {{ form.type === 'image' ? '默认 9 张，0 也按 9 张处理' : '0 表示不限' }}
+            </div>
           </el-form-item>
         </div>
       </template>

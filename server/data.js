@@ -483,9 +483,50 @@ export async function fetchRows(collectionName, query = {}, limit = 5000) {
   return rows
 }
 
+/** 导出前把关联字段的 ID 换成人能看懂的名称（CSV / Excel 共用） */
+export async function resolveRelationValues(collectionName, fields, rows) {
+  const rels = fields.filter((f) => f.type === 'relation' && f.relation_target)
+  if (!rels.length) return rows
+  for (const f of rels) {
+    const tFields = getFields(f.relation_target)
+    if (!tFields.length) continue
+    const labelField =
+      tFields.find((x) => ['name', 'title', 'code'].includes(x.name)) ||
+      tFields.find((x) => ['string', 'text'].includes(x.type))
+    if (!labelField) continue
+
+    const ids = new Set()
+    for (const r of rows) {
+      const v = r[f.name]
+      if (Array.isArray(v)) v.forEach((x) => x && ids.add(String(x)))
+      else if (v !== null && v !== undefined && v !== '') ids.add(String(v))
+    }
+    if (!ids.size) continue
+
+    try {
+      const drv = await driverOf(f.relation_target)
+      const list = [...ids]
+      const marks = list.map(() => '?').join(',')
+      const recs = await drv.query(
+        `SELECT ${drv.quote('id')} AS id, ${drv.quote(labelField.name)} AS label FROM ${drv.quote(tableOf(f.relation_target))} WHERE ${drv.quote('id')} IN (${marks})`,
+        list
+      )
+      const map = new Map(recs.map((r) => [String(r.id ?? r.ID), r.label ?? r.LABEL ?? '']))
+      for (const r of rows) {
+        const v = r[f.name]
+        if (Array.isArray(v)) r[f.name] = v.map((x) => map.get(String(x)) ?? x)
+        else if (v !== null && v !== undefined && v !== '') r[f.name] = map.get(String(v)) ?? v
+      }
+    } catch {
+      /* 目标表不可用时保留原值 */
+    }
+  }
+  return rows
+}
+
 export async function exportRows(collectionName, query = {}, template = null) {
   const fields = getFields(collectionName)
-  const rows = await fetchRows(collectionName, query)
+  const rows = await resolveRelationValues(collectionName, fields, await fetchRows(collectionName, query))
 
   const tmpl = template?.config || {}
   const colSpecs =

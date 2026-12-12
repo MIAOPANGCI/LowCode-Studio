@@ -274,6 +274,43 @@ const okUp = await req('POST', '/api/upload', {
 })
 log('上传成功返回地址', okUp.status === 200 && /^\/uploads\//.test(okUp.data.url || ''), JSON.stringify(okUp.data).slice(0, 80))
 
+/* ---------------------- 3.3 图片多张 / Excel 导出 ------------------------- */
+const multi = (await req('POST', '/api/data/qa_all', {
+  title: 'QA 多图',
+  cover: ['/uploads/a.png', '/uploads/b.png']
+})).data
+log('图片可存多张', Array.isArray(multi.cover) && multi.cover.length === 2, JSON.stringify(multi.cover))
+
+const single = (await req('POST', '/api/data/qa_all', {
+  title: 'QA 单图兼容',
+  cover: '/uploads/one.png'
+})).data
+log('图片传字符串自动转一张', Array.isArray(single.cover) && single.cover[0] === '/uploads/one.png', JSON.stringify(single.cover))
+
+const oneMore = (await req('PUT', `/api/data/qa_all/${multi.id}`, { cover: ['/uploads/a.png', '/uploads/b.png', '/uploads/c.png'] })).data
+log('图片可追加到三张', Array.isArray(oneMore.cover) && oneMore.cover.length === 3, JSON.stringify(oneMore.cover))
+
+const xlsx = await fetch(`${BASE}/api/data/qa_all/export?format=xlsx&token=${token}`)
+const xbuf = Buffer.from(await xlsx.arrayBuffer())
+log(
+  'Excel 导出可用',
+  xlsx.status === 200 &&
+    String(xlsx.headers.get('content-type')).includes('spreadsheetml') &&
+    xbuf.slice(0, 2).toString() === 'PK',
+  `${xbuf.length} bytes`
+)
+
+const csvAgain = await fetch(`${BASE}/api/data/qa_all/export?token=${token}`)
+const csvAgainText = await csvAgain.text()
+log('CSV 导出仍可用', csvAgain.status === 200 && csvAgainText.includes('标题'), `${csvAgainText.split('\n').length} 行`)
+const csvRel = await fetch(`${BASE}/api/data/contract/export?token=${token}`)
+const csvAgainText2 = await csvRel.text()
+const csvLines = csvAgainText2.split('\n')
+const csvHeader = (csvLines[0] || '').split(',')
+const relIdx = csvHeader.findIndex((h) => h.includes('客户'))
+const relVal = relIdx >= 0 ? (csvLines[1] || '').split(',')[relIdx] : ''
+log('CSV 关联列显示名称', relIdx >= 0 && !!relVal && !/^\d+$/.test(relVal), `列=${csvHeader[relIdx]} 值=${relVal}`)
+
 /* ------------------------------ 4 校验 ---------------------------------- */
 const v1 = await req('POST', '/api/data/qa_all', { summary: '缺标题' })
 log('必填校验', v1.status === 422 && /必填/.test(v1.data.error || ''), v1.data.error)

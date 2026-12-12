@@ -59,14 +59,22 @@
           :sortable="sortable(f)"
         >
           <template #default="{ row }">
-            <el-image
-              v-if="f.type === 'image' && row[f.name]"
-              :src="row[f.name]"
-              :preview-src-list="[row[f.name]]"
-              preview-teleported
-              fit="cover"
-              style="width: 34px; height: 34px; border-radius: 6px; border: 1px solid var(--line)"
-            />
+            <div v-if="f.type === 'image'" class="row" style="gap: 4px; flex-wrap: wrap">
+              <el-image
+                v-for="(u, i) in imagesOf(row[f.name]).slice(0, 3)"
+                :key="u + i"
+                :src="u"
+                :preview-src-list="imagesOf(row[f.name])"
+                :initial-index="i"
+                preview-teleported
+                fit="cover"
+                style="width: 34px; height: 34px; border-radius: 6px; border: 1px solid var(--line)"
+              />
+              <span v-if="imagesOf(row[f.name]).length > 3" class="tiny muted">
+                +{{ imagesOf(row[f.name]).length - 3 }}
+              </span>
+              <span v-if="!imagesOf(row[f.name]).length" class="muted">—</span>
+            </div>
             <el-tooltip v-else-if="f.type === 'file'" :disabled="!(row[f.name] || []).length" placement="top">
               <template #content>
                 <div v-for="(x, i) in row[f.name] || []" :key="i" style="font-size: 12px">{{ x.name }}</div>
@@ -185,22 +193,34 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="exportDlg" title="选择导出模板" width="480px">
-      <div class="export-option" @click="doExport(null)">
+    <el-dialog v-model="exportDlg" title="选择导出模板" width="560px">
+      <div class="export-option">
         <div>
           <div style="font-weight: 550">默认导出</div>
           <div class="tiny muted">当前列表全部字段，含 ID 与创建时间</div>
         </div>
-        <el-icon><ArrowRight /></el-icon>
+        <div class="row" style="gap: 6px">
+          <el-button size="small" @click="doExport(null, 'csv')">CSV</el-button>
+          <el-button size="small" type="primary" plain @click="doExport(null, 'xlsx')">Excel</el-button>
+        </div>
       </div>
-      <div v-for="t in exportTemplates" :key="t.id" class="export-option" @click="doExport(t)">
+      <div v-for="t in exportTemplates" :key="t.id" class="export-option">
         <div>
           <div style="font-weight: 550">{{ t.name }}</div>
           <div class="tiny muted">
-            {{ (t.config.columns || []).length }} 列{{ t.config.title ? ` · 标题「${t.config.title}」` : '' }}
+            <template v-if="t.config.layout === 'grid'">版式模板 · {{ t.config.grid?.cols || 0 }} 列 · 可打印</template>
+            <template v-else>{{ (t.config.columns || []).length }} 列{{ t.config.title ? ` · 标题「${t.config.title}」` : '' }}</template>
           </div>
         </div>
-        <el-icon><ArrowRight /></el-icon>
+        <div class="row" style="gap: 6px">
+          <template v-if="t.config.layout === 'grid'">
+            <el-button size="small" type="primary" plain @click="doExport(t, 'html')">打印 / PDF</el-button>
+          </template>
+          <template v-else>
+            <el-button size="small" @click="doExport(t, 'csv')">CSV</el-button>
+            <el-button size="small" type="primary" plain @click="doExport(t, 'xlsx')">Excel</el-button>
+          </template>
+        </div>
       </div>
     </el-dialog>
   </div>
@@ -386,7 +406,7 @@ function display(f, v) {
       return map[v] ?? (v ? `#${v}` : '—')
     }
     case 'image':
-      return v || '—'
+      return imagesOf(v).join(' ') || '—'
     case 'file':
       return Array.isArray(v) && v.length ? v.map((x) => x.name).join('、') : '—'
     case 'json':
@@ -515,11 +535,17 @@ function openExport() {
   exportDlg.value = true
 }
 
-function doExport(template) {
+function doExport(template, format = 'csv') {
   exportDlg.value = false
   const params = { q: q.value, filter: props.config?.filter, sort: sort.value, order: order.value }
   if (template) params.templateId = template.id
-  window.open(api.exportUrl(props.name, params))
+  if (format === 'xlsx') params.format = 'xlsx'
+  // 分享页没有登录态，走分享专用导出地址
+  window.open(
+    props.shareToken
+      ? api.shareExportUrl(props.shareToken, props.name, params)
+      : api.exportUrl(props.name, params)
+  )
 }
 
 async function handleAction(a, row) {

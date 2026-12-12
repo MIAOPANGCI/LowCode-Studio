@@ -1,6 +1,6 @@
 {
   "name": "lowcode-studio",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "private": true,
   "type": "module",
   "description": "元数据驱动的低代码平台：自定义数据源、字段、页面区块与操作",
@@ -12,7 +12,8 @@
     "start": "node server/index.js"
   },
   "dependencies": {
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "exceljs": "^4.4.0"
   },
   "devDependencies": {
     "@element-plus/icons-vue": "^2.3.1",

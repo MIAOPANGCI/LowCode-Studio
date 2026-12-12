@@ -183,7 +183,7 @@ const cellStyle = (cell) => {
 export async function renderTemplateHTML(template, collectionName, rows) {
   const cfg = template?.config || {}
   const grid = cfg.grid || {}
-  const cols = Math.min(Math.max(Number(grid.cols) || 4, 1), 12)
+  const cols = Math.min(Math.max(Number(grid.cols) || 4, 1), 24)
   const list = Array.isArray(grid.rows) && grid.rows.length ? grid.rows : []
   const { renderCell, fieldOf } = createResolver(collectionName)
 
@@ -217,9 +217,20 @@ export async function renderTemplateHTML(template, collectionName, rows) {
       if (only && !isHeader) {
         const f = fieldOf(only[1])
         if (f && f.type === 'image') {
-          const url = await renderCell(record || {}, cell.text)
-          html = url
-            ? `<img class="cell-img" src="${url}" alt="" />`
+          const raw = await renderCell(record || {}, cell.text)
+          // 多图：comma / JSON 数组 / 单张都能拆开
+          let urls = []
+          if (Array.isArray(raw)) urls = raw
+          else if (typeof raw === 'string' && raw.trim()) {
+            const t = raw.trim()
+            if (t.startsWith('[')) urls = parseJsonSafe(t)
+            else urls = t.split(',').map((x) => x.trim()).filter(Boolean)
+          }
+          urls = urls.map((u) => (u && typeof u === 'object' ? u.url : String(u))).filter(Boolean)
+          html = urls.length
+            ? `<div class="img-wrap">${urls
+                .map((u) => `<img class="cell-img" src="${esc(u)}" alt="" />`)
+                .join('')}</div>`
             : '<div class="img-empty">无图片</div>'
           extra = ' is-image'
         }
@@ -287,7 +298,8 @@ export async function renderTemplateHTML(template, collectionName, rows) {
   .r-footer td { border: none; padding-top: 12px; color: #4b5563; font-size: 12px; }
   .empty { text-align: center; color: #9aa3b2; }
   td.is-image { padding: 4px; text-align: center; vertical-align: middle; }
-  .cell-img { display: block; margin: 0 auto; max-width: 100%; max-height: 240px; object-fit: contain; }
+  .img-wrap { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+  .cell-img { display: block; max-width: 100%; max-height: 160px; object-fit: contain; }
   .img-empty { color: #b6becd; font-size: 12px; padding: 16px 0; }
   .meta { margin-top: 10px; font-size: 11px; color: #9aa3b2; text-align: right; }
   @media print {

@@ -38,9 +38,11 @@ import {
   deleteRecords,
   exportRows,
   fetchRows,
+  resolveRelationValues,
   runAction
 } from './data.js'
 import { renderTemplateHTML } from './template.js'
+import { buildXlsx } from './xlsx.js'
 import {
   authenticate,
   authRequired,
@@ -79,10 +81,12 @@ import {
   listFlows,
   getFlow,
   scanTimeFlow,
+  schedulerStatus,
   saveFlow,
   deleteFlow,
   listLogs,
   runFlow,
+  matchConditions,
   startScheduler,
   flowFields
 } from './flows.js'
@@ -346,6 +350,15 @@ app.get('/api/share/:token/export/:name', wrap(async (req, res) => {
   assert(share, '分享链接无效或已过期', 404)
   const blocks = all('SELECT collection_name FROM sys_block WHERE page_id = ?', [share.page_id])
   assert(blocks.some((b) => b.collection_name === req.params.name), '该数据表不在分享范围内', 403)
+  const col = getCollection(req.params.name)
+  assert(col, '数据表不存在', 404)
+  if (String(req.query.format || '').toLowerCase() === 'xlsx') {
+    const rows = await resolveRelationValues(col.name, col.fields, await fetchRows(col.name, req.query, 50000))
+    const buf = await buildXlsx({ name: col.name, title: col.title }, rows, null)
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(col.name)}.xlsx"`)
+    return res.send(buf)
+  }
   const csv = await exportRows(req.params.name, req.query)
   res.setHeader('Content-Type', 'text/csv; charset=utf-8')
   res.setHeader('Content-Disposition', `attachment; filename="${req.params.name}.csv"`)
@@ -909,6 +922,14 @@ app.get('/api/data/:name/export', wrap(async (req, res) => {
   }
   const fileName = template?.config?.fileName || `${col.name}-${Date.now()}`
   const scopedQuery = { ...req.query, ownBy: ownScopeOf(req.user) }
+  // Excel 导出（.xlsx）：表头样式 + 列宽 + 冻结首行 + 筛选器
+  if (String(req.query.format || '').toLowerCase() === 'xlsx') {
+    const rows = await resolveRelationValues(col.name, col.fields, await fetchRows(col.name, scopedQuery, 50000))
+    const buf = await buildXlsx({ name: col.name, title: col.title }, rows, template)
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileName)}.xlsx"`)
+    return res.send(buf)
+  }
   if (template?.config?.layout === 'grid') {
     const rows = await fetchRows(col.name, scopedQuery, 2000)
     const html = await renderTemplateHTML(template, col.name, rows)
@@ -1110,7 +1131,13 @@ app.delete('/api/shares/:id', requireWrite, wrap((req) => {
 }))
 
 /* -------------------------------- 自动化 -------------------------------- */
-app.get('/api/flows', wrap(() => listFlows()))
+app.get('/api/flows', wrap(() => {
+  const scan = schedulerStatus()
+  return listFlows().map((f) => ({
+    ...f,
+    last_scan_at: scan[f.id] ? new Date(scan[f.id]).toISOString() : null
+  }))
+}))
 app.get('/api/flows/logs', wrap((req) => listLogs(req.query.limit)))
 app.get('/api/flows/fields/:collection', wrap((req) => flowFields(req.params.collection)))
 
@@ -1131,11 +1158,40 @@ app.post('/api/flows/:id/scan', requireWrite, wrap(async (req) => {
 app.post('/api/flows/:id/run', requireWrite, wrap(async (req) => {
   const flow = getFlow(Number(req.params.id))
   assert(flow, '流程不存在', 404)
+
   let record = req.body?.record || null
   if (!record && req.body?.recordId && flow.collection_name) {
     record = await getRecord(flow.collection_name, Number(req.body.recordId))
   }
-  return runFlow(flow, record, { manual: true })
+
+  // 测试运行：没指定记录时，自动拿一条真正满足触发条件的记录来跑
+  let picked = ''
+  if (!record && flow.collection_name) {
+    const rows = await fetchRows(flow.collection_name, {}, Number(req.body?.limit) || 200)
+    for (const r of rows) {
+      if (await matchConditions(flow.condition, r)) {
+        record = r
+        picked = r.title || r.name || `#${r.id}`
+        break
+      }
+    }
+  }
+
+  if (!record) {
+    return {
+      ok: false,
+      skipped: true,
+      message: '没有找到满足触发条件的记录：可以先造一条符合条件的数据，或在「测试运行」里换一条记录'
+    }
+  }
+
+  const res = await runFlow(flow, record, { manual: true })
+  return {
+    ...res,
+    record_id: record.id,
+    record_label: picked || record.title || `#${record.id}`,
+    message: `${res.message || '执行完成'}（用记录「${picked || record.title || '#' + record.id}」试跑）`
+  }
 }))
 
 /* --------------------------------- 用户 --------------------------------- */

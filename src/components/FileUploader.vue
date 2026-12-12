@@ -1,26 +1,38 @@
 <template>
   <div class="uploader">
-    <!-- 图片 -->
+    <!-- 图片（可多张） -->
     <template v-if="type === 'image'">
-      <div v-if="imageUrl" class="img-box">
-        <el-image :src="imageUrl" fit="cover" :preview-src-list="[imageUrl]" preview-teleported style="width: 100%; height: 100%" />
-        <div class="img-mask">
-          <el-button link size="small" style="color: #fff" @click="clear">删除</el-button>
+      <div class="img-grid">
+        <div v-for="(u, i) in imageList" :key="u + i" class="img-box">
+          <el-image
+            :src="u"
+            fit="cover"
+            :preview-src-list="imageList"
+            :initial-index="i"
+            preview-teleported
+            style="width: 100%; height: 100%"
+          />
+          <div class="img-mask">
+            <el-button link size="small" style="color: #fff" @click="removeImage(i)">删除</el-button>
+          </div>
         </div>
+        <el-upload
+          v-if="!reachedMax"
+          :show-file-list="false"
+          :http-request="doUpload"
+          :before-upload="beforeUpload"
+          accept="image/*"
+          class="upload-tile"
+        >
+          <el-icon v-if="!uploading"><Plus /></el-icon>
+          <el-icon v-else class="is-loading"><Loading /></el-icon>
+          <div class="tiny">{{ uploading ? '上传中' : '上传图片' }}</div>
+        </el-upload>
       </div>
-      <el-upload
-        v-else
-        :show-file-list="false"
-        :http-request="doUpload"
-        :before-upload="beforeUpload"
-        accept="image/*"
-        class="upload-tile"
-      >
-        <el-icon v-if="!uploading"><Plus /></el-icon>
-        <el-icon v-else class="is-loading"><Loading /></el-icon>
-        <div class="tiny">{{ uploading ? '上传中' : '上传图片' }}</div>
-      </el-upload>
-      <div class="tiny muted" style="margin-top: 4px">不超过 {{ maxMb }}MB</div>
+      <div class="tiny muted" style="margin-top: 4px">
+        最多 {{ maxCount || 9 }} 张，单张不超过 {{ maxMb }}MB
+        <template v-if="imageList.length"> · 已有 {{ imageList.length }} 张</template>
+      </div>
     </template>
 
     <!-- 附件 -->
@@ -66,9 +78,19 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const uploading = ref(false)
-const imageUrl = computed(() => (typeof props.modelValue === 'string' ? props.modelValue : ''))
+/** 图片统一按数组处理，兼容历史单张字符串 */
+const imageList = computed(() => {
+  const v = props.modelValue
+  if (Array.isArray(v)) return v.filter(Boolean)
+  if (typeof v === 'string' && v.trim()) return [v.trim()]
+  return []
+})
 const fileList = computed(() => (Array.isArray(props.modelValue) ? props.modelValue : []))
-const reachedMax = computed(() => props.maxCount > 0 && fileList.value.length >= props.maxCount)
+const reachedMax = computed(() =>
+  props.type === 'image'
+    ? imageList.value.length >= (props.maxCount || 9)
+    : props.maxCount > 0 && fileList.value.length >= props.maxCount
+)
 
 function beforeUpload(file) {
   if (file.size > props.maxMb * 1024 * 1024) {
@@ -87,7 +109,13 @@ const readAsDataUrl = (file) =>
   })
 
 async function doUpload({ file }) {
-  if (props.type !== 'image' && props.maxCount > 0 && fileList.value.length >= props.maxCount) {
+  if (props.type === 'image') {
+    const limit = props.maxCount || 9
+    if (imageList.value.length >= limit) {
+      ElMessage.error(`最多只能上传 ${limit} 张图片`)
+      return
+    }
+  } else if (props.maxCount > 0 && fileList.value.length >= props.maxCount) {
     ElMessage.error(`最多只能上传 ${props.maxCount} 个文件`)
     return
   }
@@ -96,7 +124,7 @@ async function doUpload({ file }) {
     const dataUrl = await readAsDataUrl(file)
     const res = await api.upload(file.name, dataUrl)
     if (props.type === 'image') {
-      emit('update:modelValue', res.url)
+      emit('update:modelValue', [...imageList.value, res.url])
     } else {
       emit('update:modelValue', [...fileList.value, { name: res.name, url: res.url, size: res.size }])
     }
@@ -109,7 +137,12 @@ async function doUpload({ file }) {
 }
 
 function clear() {
-  emit('update:modelValue', '')
+  emit('update:modelValue', [])
+}
+function removeImage(i) {
+  const list = [...imageList.value]
+  list.splice(i, 1)
+  emit('update:modelValue', list)
 }
 function removeFile(i) {
   const list = [...fileList.value]
@@ -127,6 +160,7 @@ const sizeText = (n) => (!n ? '' : n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixe
   color: var(--text-3); background: var(--panel-2); transition: all 0.15s; cursor: pointer;
 }
 .upload-tile:hover { border-color: var(--primary); color: var(--primary); }
+.img-grid { display: flex; flex-wrap: wrap; gap: 8px; }
 .img-box { position: relative; width: 104px; height: 104px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
 .img-mask {
   position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45); display: flex;

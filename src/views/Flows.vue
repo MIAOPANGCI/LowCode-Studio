@@ -72,22 +72,35 @@
             <el-option label="按计划定时执行" value="schedule" />
             <el-option label="时间字段到达（定时检查）" value="timeReached" />
           </el-select>
-          <div v-if="form.event === 'timeReached'" class="col" style="gap: 6px; margin-top: 10px">
+          <div v-if="form.event === 'timeReached'" class="col" style="gap: 8px; margin-top: 10px">
             <div class="tiny muted">
-              每隔一段时间扫一次数据表，把「时间字段已经早于/晚于当前时间」且还没触发过的记录跑一遍，每条记录只触发一次。
-              条件里请至少加一条「早于当前时间」或「晚于当前时间」。
+              每隔一段时间扫一次数据表，把「某个时间字段已经到点」且还没触发过的记录跑一遍，每条记录只触发一次。
+            </div>
+            <div class="row" style="gap: 8px; flex-wrap: wrap; align-items: center">
+              <el-select
+                v-model="form.condition.timeField"
+                size="small"
+                clearable
+                placeholder="选择时间字段"
+                style="width: 170px"
+              >
+                <el-option v-for="f in dateFields" :key="f.name" :label="f.title" :value="f.name" />
+              </el-select>
+              <el-select v-model="form.condition.timeOp" size="small" style="width: 190px">
+                <el-option label="早于或等于当前时间（已到期）" value="beforeNow" />
+                <el-option label="晚于或等于当前时间（还没到）" value="afterNow" />
+                <el-option label="早于或等于今天" value="beforeNowDay" />
+                <el-option label="晚于或等于今天" value="afterNowDay" />
+              </el-select>
             </div>
             <div class="row" style="gap: 8px">
               <span class="tiny muted">每</span>
               <el-input-number v-model="form.schedule_minutes" :min="1" :max="1440" size="small" controls-position="right" style="width: 110px" />
               <span class="tiny muted">分钟检查一次</span>
+              <span v-if="form.last_scan_at" class="tiny muted">· 上次检查 {{ form.last_scan_at.slice(11, 19) }}</span>
             </div>
-            <div
-              v-if="!hasTimeCondition"
-              class="tiny"
-              style="color: var(--el-color-warning)"
-            >
-              还没有时间条件：在下面「触发条件」里选一个日期字段，操作符选「早于当前时间」或「晚于当前时间」。
+            <div v-if="!form.condition.timeField" class="tiny" style="color: var(--el-color-warning)">
+              请选择要检查的时间字段，否则流程不会触发。
             </div>
           </div>
           <div v-if="form.event === 'schedule'" class="row" style="gap: 8px; margin-top: 10px">
@@ -135,7 +148,7 @@
               <el-option v-for="f in condFields(c)" :key="f.name" :label="f.title" :value="f.name" />
             </el-select>
             <el-select v-model="c.op" size="small" style="width: 132px">
-              <el-option v-for="o in FLOW_OPERATORS" :key="o.value" :label="o.label" :value="o.value" />
+              <el-option v-for="o in OPERATORS" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
             <template v-if="!flowNoValue(c.op)">
               <template v-if="isCondDate(c)">
@@ -260,12 +273,16 @@
                 v-else-if="isNumField(a)"
                 v-model="a.value"
                 size="small"
+                :min="numRuleOf(a).min"
+                :max="numRuleOf(a).max"
+                :precision="numRuleOf(a).precision"
+                :step="numRuleOf(a).step"
                 controls-position="right"
                 placeholder="填写数字"
                 style="width: 240px"
               />
               <el-input v-else v-model="a.value" size="small" placeholder="填写内容" style="width: 300px" />
-              <div class="tiny muted">这里填的值会直接写入该字段</div>
+              <div class="tiny muted">{{ numHintOf(a) }}</div>
             </template>
           </div>
 
@@ -418,14 +435,15 @@ import api from '../api.js'
 import { OPERATORS, NO_VALUE_OPS } from '../utils/rules.js'
 
 /* 流程条件额外支持「与当前时间比较」，供时间字段触发使用 */
-const TIME_OPERATORS = [
-  { value: 'beforeNow', label: '早于当前时间' },
-  { value: 'afterNow', label: '晚于当前时间' },
-  { value: 'beforeNowDay', label: '早于/等于今天' },
-  { value: 'afterNowDay', label: '晚于/等于今天' }
-]
-const FLOW_OPERATORS = [...OPERATORS, ...TIME_OPERATORS]
-const FLOW_NO_VALUE = new Set([...NO_VALUE_OPS, ...TIME_OPERATORS.map((o) => o.value)])
+/* 时间比较（触发时机专用，不再出现在条件行里） */
+const TIME_OPS = new Set(['beforeNow', 'afterNow', 'beforeNowDay', 'afterNowDay'])
+const TIME_OP_LABEL = {
+  beforeNow: '早于或等于当前时间',
+  afterNow: '晚于或等于当前时间',
+  beforeNowDay: '早于或等于今天',
+  afterNowDay: '晚于或等于今天'
+}
+const FLOW_NO_VALUE = new Set([...NO_VALUE_OPS, ...TIME_OPS])
 const flowNoValue = (op) => FLOW_NO_VALUE.has(op)
 import { DYNAMIC_DATE_OPTIONS, isDynamicTime } from '../utils/dateExpr.js'
 
@@ -469,19 +487,28 @@ function actionSummary(a) {
   return actionLabel(a.type)
 }
 
+function fieldTitleOf(name, flow) {
+  const hit = (flow?.condition?.conditions || []).find((c) => c.field === name && c.title)
+  return hit?.title || name
+}
+
 function triggerText(f) {
   const base =
     f.event === 'schedule'
       ? `每 ${f.schedule_minutes} 分钟`
       : f.event === 'timeReached'
-        ? `每 ${f.schedule_minutes || 5} 分钟检查「${f.collection_name}」的时间字段`
+        ? `每 ${f.schedule_minutes || 5} 分钟检查${
+            f.condition?.timeField
+              ? `「${f.condition.timeFieldTitle || f.condition.timeField}」${TIME_OP_LABEL[f.condition.timeOp] || ''}`
+              : '时间字段'
+          }`
         : `当「${f.collection_name}」记录${{ created: '创建', updated: '更新', deleted: '删除' }[f.event] || f.event}后`
   const conds = (f.condition?.conditions || []).filter((c) => c.field)
   if (!conds.length) return base
   const text = conds
     .map((c) => {
       const src = c.collection ? `${collectionTitle(c.collection)}.` : ''
-      return `${src}${c.title || c.field} ${FLOW_OPERATORS.find((o) => o.value === c.op)?.label || c.op}${
+      return `${src}${c.title || c.field} ${OPERATORS.find((o) => o.value === c.op)?.label || c.op}${
         flowNoValue(c.op) ? '' : ' ' + (c.value ?? '')
       }`
     })
@@ -506,9 +533,9 @@ async function openEditor(f) {
       event: f.event,
       schedule_minutes: f.schedule_minutes || 60,
       enabled: f.enabled,
-      condition: {
-        logic: f.condition?.logic || 'and',
-        conditions: (f.condition?.conditions || []).map((c) => {
+      condition: (() => {
+        const raw = f.condition || {}
+        const conds = (raw.conditions || []).map((c) => {
           const next = { ...c }
           if (!next.collection) {
             delete next.via
@@ -516,7 +543,17 @@ async function openEditor(f) {
           }
           return next
         })
-      },
+        // 旧数据：时间比较写在条件里 → 提升到触发配置
+        const legacy = conds.find((c) => TIME_OPS.has(c.op) && c.field)
+        const timeField = raw.timeField || legacy?.field || ''
+        const timeOp = raw.timeOp || legacy?.op || 'beforeNowDay'
+        return {
+          logic: raw.logic || 'and',
+          conditions: conds.filter((c) => !TIME_OPS.has(c.op)),
+          timeField,
+          timeOp
+        }
+      })(),
       actions: (f.actions || []).map((a) => ({ ...a }))
     })
   } else {
@@ -538,10 +575,8 @@ function addCondition() {
 
 const relationFields = computed(() => fields.value.filter((f) => f.type === 'relation' && f.relation_target))
 
-/** 是否已有「与当前时间比较」的条件 */
-const hasTimeCondition = computed(() =>
-  (form.condition?.conditions || []).some((c) => FLOW_NO_VALUE.has(c.op) && TIME_OPERATORS.some((t) => t.value === c.op))
-)
+/** 可作为触发时间字段：日期 / 日期时间 */
+const dateFields = computed(() => fields.value.filter((f) => ['date', 'datetime'].includes(f.type)))
 
 /* 通知模板：按类型分组插入字段，避免手敲 {{字段名}} */
 const NOTIFY_TOKENS = [
@@ -648,7 +683,32 @@ const fieldOf = (a) => fields.value.find((f) => f.name === a.field)
 const isOptionField = (a) => ['select', 'multiselect'].includes(fieldOf(a)?.type)
 const isBoolField = (a) => fieldOf(a)?.type === 'boolean'
 const isDateField = (a) => ['date', 'datetime'].includes(fieldOf(a)?.type)
-const isNumField = (a) => ['number', 'money', 'percent', 'integer', 'rating'].includes(fieldOf(a)?.type)
+const isNumField = (a) => ['number', 'money', 'percent', 'integer', 'rating', 'progress'].includes(fieldOf(a)?.type)
+
+/** 按字段类型给出数值输入的取值范围，避免把 5 星评分成 20 */
+function numRuleOf(a) {
+  const f = fieldOf(a)
+  const cfg = f?.config || {}
+  const p = Number.isInteger(Number(cfg.precision)) ? Number(cfg.precision) : null
+  if (!f) return { min: undefined, max: undefined, precision: p ?? 0, step: 1 }
+  if (f.type === 'rating') {
+    const max = Math.min(Math.max(Number(cfg.max) || 5, 1), 10)
+    return { min: 0, max, precision: 0, step: 1 }
+  }
+  if (f.type === 'progress') return { min: 0, max: 100, precision: 0, step: 5 }
+  if (f.type === 'integer') return { min: undefined, max: undefined, precision: 0, step: 1 }
+  return { min: undefined, max: undefined, precision: p ?? 0, step: p ? Math.pow(10, -p) : 1 }
+}
+
+function numHintOf(a) {
+  if (!isNumField(a)) return '这里填的值会直接写入该字段'
+  const f = fieldOf(a)
+  const r = numRuleOf(a)
+  if (f?.type === 'rating') return `「${f.title}」最多 ${r.max} 星（字段配置里可改），这里填 0-${r.max}`
+  if (f?.type === 'progress') return '进度填 0-100，超过会被拒绝'
+  if (f?.type === 'percent') return '百分比填数字，例如 95 表示 95%'
+  return '这里填的值会直接写入该字段'
+}
 const optionsOf = (a) => fieldOf(a)?.options || []
 const dateTypeOf = (a) => (fieldOf(a)?.type === 'datetime' ? 'datetime' : 'date')
 
@@ -661,8 +721,25 @@ message('已完成自动化处理')`
 async function save() {
   if (!form.name.trim()) return ElMessage.warning('请填写流程名称')
   if (!form.collection_name) return ElMessage.warning('请选择数据表')
-  if (form.event === 'timeReached' && !hasTimeCondition.value) {
-    return ElMessage.warning('时间字段触发需要至少一条「早于当前时间 / 晚于当前时间」的条件')
+  if (form.event === 'timeReached') {
+    if (!form.condition.timeField) return ElMessage.warning('请选择要检查的时间字段')
+    if (!form.condition.timeOp) form.condition.timeOp = 'beforeNowDay'
+    form.condition.timeFieldTitle =
+      fields.value.find((f) => f.name === form.condition.timeField)?.title || form.condition.timeField
+    // 时间比较只保留在触发配置里，条件里不再重复
+    form.condition.conditions = (form.condition.conditions || []).filter((c) => !TIME_OPS.has(c.op))
+  }
+  // 数值类动作值按字段范围检查，避免到执行时才报错
+  for (const a of form.actions || []) {
+    if (a.type !== 'update' || a.valueMode === 'field') continue
+    const f = fieldOf(a)
+    if (!f || !isNumField({ field: f.name })) continue
+    const r = numRuleOf({ field: f.name })
+    const v = Number(a.value)
+    if (a.value !== '' && a.value !== null && a.value !== undefined && Number.isFinite(v)) {
+      if (r.min !== undefined && v < r.min) return ElMessage.warning(`「${f.title}」不能小于 ${r.min}`)
+      if (r.max !== undefined && v > r.max) return ElMessage.warning(`「${f.title}」不能大于 ${r.max}`)
+    }
   }
   if (form.event === 'timeReached') form.schedule_minutes = Number(form.schedule_minutes) || 5
   saving.value = true

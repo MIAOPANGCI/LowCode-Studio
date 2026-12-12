@@ -113,8 +113,8 @@ export const TYPES = [
     icon: 'Picture',
     group: '文件',
     usage: '客户 LOGO、产品图、现场照片',
-    detail: '上传后只保存图片地址，列表显示缩略图可点击放大，单张，支持 jpg/png/webp；单个文件大小上限可在字段配置里设（默认 8MB）。',
-    example: '/uploads/1699999-ab12.png'
+    detail: '支持上传多张（默认最多 9 张），列表显示缩略图可点开放大，支持 jpg/png/webp；单张大小与张数上限可在字段配置里设。',
+    example: '/uploads/a.png、/uploads/b.png'
   },
   {
     value: 'file',

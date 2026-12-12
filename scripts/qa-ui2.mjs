@@ -99,10 +99,14 @@ network.length = 0
 await ev(`(() => { window.__open = []; window.__origOpen = window.open; window.open = (u) => { window.__open.push(u); return null }; const b = [...document.querySelectorAll('button')].find(x => x.textContent.trim() === '导出'); b && b.click(); return !!b })()`)
 await sleep(900)
 await ev(`(() => {
-  const dlg = document.querySelector('.el-dialog')
+  const dlg = [...document.querySelectorAll('.el-dialog')].find(x => x.getBoundingClientRect().width > 0)
   if (!dlg) return false
-  const item = [...dlg.querySelectorAll('.export-option')].find(x => x.innerText.includes('默认导出'))
-  item && item.click(); return !!item
+  const row = [...dlg.querySelectorAll('.export-option')].find(x => x.innerText.includes('默认导出'))
+  if (!row) return false
+  // 现在默认导出行有两个按钮：CSV / Excel，点 CSV
+  const btn = [...row.querySelectorAll('button')].find(x => x.innerText.trim() === 'CSV')
+  btn && btn.click()
+  return !!btn
 })()`)
 await sleep(1200)
 const exportInfo = await ev(`(async () => {

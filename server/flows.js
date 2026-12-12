@@ -13,6 +13,9 @@ const decode = (f) => ({
   enabled: !!f.enabled
 })
 
+/** 与「当前时间」比较的操作符（时间字段触发专用） */
+const TIME_OPS = ['beforeNow', 'afterNow', 'beforeNowDay', 'afterNowDay']
+
 export function listFlows() {
   return all('SELECT * FROM sys_flow ORDER BY id DESC').map(decode)
 }
@@ -168,13 +171,18 @@ function compareOne(op, raw, value) {
 export async function matchConditions(condition, record = {}) {
   if (!condition) return true
   const list = Array.isArray(condition) ? condition : condition.conditions || []
-  if (!list.length) return true
   const logic = (condition.logic || 'and').toLowerCase()
+
   const results = []
+  // 时间字段触发（condition.timeField + timeOp）也要参与判断，否则空条件会放行所有记录
+  if (!Array.isArray(condition) && condition.timeField && TIME_OPS.includes(condition.timeOp)) {
+    results.push(compareOne(condition.timeOp, record?.[condition.timeField]))
+  }
   for (const c of list) {
     const raw = await conditionValue(c, record)
     results.push(compareOne(c.op, raw, c.value))
   }
+  if (!results.length) return true
   return logic === 'or' ? results.some(Boolean) : results.every(Boolean)
 }
 
@@ -300,10 +308,18 @@ onRecordEvent(handleEvent)
 /*  定时流程                                                                   */
 /* -------------------------------------------------------------------------- */
 
-/** 从流程条件里取出「与当前时间比较」的条件（beforeNow / afterNow / beforeNowDay / afterNowDay） */
+/**
+ * 「时间字段到达」的触发配置。
+ * 新写法：condition.timeField + condition.timeOp；
+ * 兼容旧写法：时间比较条件写在 conditions 里。
+ */
 function timeRulesOf(flow) {
-  const list = Array.isArray(flow.condition) ? flow.condition : flow.condition?.conditions || []
-  return list.filter((c) => ['beforeNow', 'afterNow', 'beforeNowDay', 'afterNowDay'].includes(c.op) && c.field)
+  const c = flow.condition
+  if (c && !Array.isArray(c) && c.timeField && TIME_OPS.includes(c.timeOp)) {
+    return [{ field: c.timeField, op: c.timeOp }]
+  }
+  const list = Array.isArray(c) ? c : c?.conditions || []
+  return list.filter((x) => TIME_OPS.includes(x.op) && x.field)
 }
 
 /**
@@ -361,6 +377,16 @@ export async function scanTimeFlow(flow) {
 }
 
 let timer = null
+/** 每个流程上次扫描时间（内存），避免依赖 last_run 导致「1 分钟要等 2 分钟」 */
+const lastScanAt = new Map()
+
+/** 调度状态：给前端显示「上次/下次检查」 */
+export function schedulerStatus() {
+  const out = {}
+  for (const [id, ts] of lastScanAt.entries()) out[id] = ts
+  return out
+}
+
 export function startScheduler() {
   if (timer) return
   const tick = async () => {
@@ -380,10 +406,13 @@ export function startScheduler() {
     const timeFlows = flows.filter(
       (f) => f.enabled && f.event === 'timeReached' && Number(f.schedule_minutes) > 0
     )
+    const now = Date.now()
     for (const flow of timeFlows) {
-      const last = flow.last_run ? new Date(flow.last_run.replace(' ', 'T')) : new Date(0)
-      const minutes = (Date.now() - last.getTime()) / 60000
-      if (minutes < Number(flow.schedule_minutes || 5)) continue
+      const interval = Math.max(Number(flow.schedule_minutes) || 5, 1) * 60000
+      const last = lastScanAt.get(flow.id) || 0
+      // 首次运行（last=0）立即扫一次，之后按间隔
+      if (last && now - last < interval - 1500) continue
+      lastScanAt.set(flow.id, now)
       try {
         await scanTimeFlow(flow)
       } catch (e) {
@@ -391,8 +420,8 @@ export function startScheduler() {
       }
     }
   }
-  timer = setInterval(() => tick().catch((e) => console.error('[scheduler]', e.message)), 60 * 1000)
-  setTimeout(() => tick().catch(() => {}), 5000)
+  timer = setInterval(() => tick().catch((e) => console.error('[scheduler]', e.message)), 10 * 1000)
+  setTimeout(() => tick().catch(() => {}), 2000)
   timer.unref?.()
 }
 

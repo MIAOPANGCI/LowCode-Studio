@@ -205,6 +205,7 @@
             v-model="form[f.name]"
             type="image"
             :max-mb="maxMbOfField(f)"
+            :max-count="maxCountOfField(f) || 9"
           />
 
           <!-- 附件 -->
@@ -602,7 +603,32 @@ function missingRequired() {
   })
 }
 
+/** 数值范围检查：评分、进度这类有硬性范围的字段，不论值从哪来都要拦一道 */
+function outOfRange() {
+  for (const f of props.fields) {
+    const st = states.value[f.name]
+    if (!st?.visible) continue
+    const v = form[f.name]
+    if (v === null || v === undefined || v === '') continue
+    const num = Number(v)
+    if (!Number.isFinite(num)) continue
+    if (f.type === 'rating') {
+      const max = Math.min(Math.max(Number(f.config?.max) || 5, 1), 10)
+      if (num < 0 || num > max) return { field: f, message: `「${f.title}」需在 0-${max} 之间` }
+    }
+    if (f.type === 'progress' && (num < 0 || num > 100)) {
+      return { field: f, message: `「${f.title}」需在 0-100 之间` }
+    }
+  }
+  return null
+}
+
 async function validateAll() {
+  const range = outOfRange()
+  if (range) {
+    revealField(range.field.name)
+    throw { [range.field.name]: [{ message: range.message }] }
+  }
   const missing = missingRequired()
   if (missing.length) {
     revealField(missing[0].name)

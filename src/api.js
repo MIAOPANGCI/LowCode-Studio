@@ -112,6 +112,7 @@ export const api = {
   deleteShare: (id) => request(`/api/shares/${id}`, { method: 'DELETE' }),
   sharePage: (token) => request(`/api/share/${token}`),
   shareData: (token, name, params = {}) => request(`/api/share/${token}/data/${name}?${qs(params)}`),
+  shareExportUrl: (token, name, params = {}) => `/api/share/${token}/export/${name}?${qs(params)}`,
   shareStatus: (token) => request(`/api/share/${token}/status`),
   shareFields: (token, name) => request(`/api/share/${token}/fields/${name}`),
   shareOptions: (token, name) => request(`/api/share/${token}/options/${name}`),

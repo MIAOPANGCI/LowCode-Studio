@@ -849,7 +849,10 @@ return { affected: ids.length };`
     'timeReached',
     JSON.stringify({
       logic: 'and',
-      conditions: [{ field: 'due_date', op: 'beforeNowDay', title: '交付日期' }]
+      conditions: [],
+      timeField: 'due_date',
+      timeOp: 'beforeNowDay',
+      timeFieldTitle: '交付日期'
     }),
     JSON.stringify([{ type: 'notify', message: '工单「{{title}}」已到交付日期（{{due_date}}），请及时处理' }]),
     10

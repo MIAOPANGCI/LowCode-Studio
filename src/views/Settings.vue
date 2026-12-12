@@ -246,12 +246,17 @@
                 <div v-if="!tmplForm.columns.length" class="tiny muted">请先选择数据表</div>
               </div>
             </el-form-item>
-            <el-form-item v-if="tmplForm.layout === 'grid'" label="版式设计">
+            
+          </el-form>
+          <!-- 版式设计：放在 el-form 外层，避免和表单项的渲染互相影响 -->
+          <div v-if="tmplForm.layout === 'grid'" class="tpl-grid-section">
+            <div class="panel-label" style="margin-bottom: 8px">版式设计</div>
+
               <div class="grid-editor">
                 <div class="grid-main">
                   <div class="row" style="gap: 10px; align-items: center; margin-bottom: 8px">
                     <span class="tiny muted">列数</span>
-                    <el-input-number v-model="tmplForm.grid.cols" :min="1" :max="8" size="small" @change="normalizeGrid" />
+                    <el-input-number v-model="tmplForm.grid.cols" :min="1" :max="24" size="small" @change="normalizeGrid" />
                     <span class="tiny muted">数据行会按记录重复，单元格里写 <code class="mono">{{ fieldTokenHint }}</code> 取值</span>
                   </div>
 
@@ -317,13 +322,13 @@
                       />
                       <template v-else>
                         <el-input
-                          v-for="ci in tmplForm.grid.cols"
+                          v-for="(cell, ci) in r.cells"
                           :key="ci"
-                          v-model="r.cells[ci - 1].text"
+                          v-model="cell.text"
                           size="small"
                           class="grow"
                           :placeholder="r.type === 'header' ? '表头文字' : '{{字段}}'"
-                          @focus="focusCell(i, ci - 1)"
+                          @focus="focusCell(i, ci)"
                         />
                       </template>
 
@@ -400,8 +405,8 @@
                   </el-button>
                 </div>
               </div>
-            </el-form-item>
-          </el-form>
+                      </div>
+
           <template #footer>
             <el-button @click="tmplDlg = false">取消</el-button>
             <el-button type="primary" @click="saveTemplate">保存</el-button>
@@ -738,7 +743,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, inject } from 'vue'
+import { ref, reactive, computed, onMounted, inject, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api.js'
 import FileUploader from '../components/FileUploader.vue'
@@ -964,6 +969,19 @@ function cellObj(c) {
   return { ...c, text: String(c.text ?? '') }
 }
 
+/** 按「已占列数」补齐单元格（考虑合并列），回填版式模板时用 */
+function padCells(row, cols) {
+  const cells = Array.isArray(row.cells) ? row.cells : []
+  let used = 0
+  for (const c of cells) used += Math.max(Number(c?.span) || 1, 1)
+  while (used < cols) {
+    cells.push({ text: '' })
+    used += 1
+  }
+  row.cells = cells
+  return row
+}
+
 function normalizeRow(row) {
   const n = cellCountOf(row.type)
   const cells = Array.isArray(row.cells) ? row.cells.slice(0, n) : []
@@ -1098,11 +1116,16 @@ async function openTemplate(row) {
             cols: row.config.grid.cols || 4,
             fontSize: row.config.grid.fontSize || 12.5,
             widths: row.config.grid.widths || null,
-            rows: row.config.grid.rows.map((r) => ({
-              type: r.type,
-              height: r.height || undefined,
-              cells: (r.cells || []).map(cellObj)
-            }))
+            rows: row.config.grid.rows.map((r) =>
+              padCells(
+                {
+                  type: r.type,
+                  height: r.height || undefined,
+                  cells: (r.cells || []).map(cellObj)
+                },
+                row.config.grid.cols || 4
+              )
+            )
           }
         : blankGrid(),
       columns: []
@@ -1416,6 +1439,7 @@ onMounted(async () => {
   padding: 8px 10px; margin-bottom: 8px; border-radius: 9px;
   background: var(--primary-soft); border: 1px solid var(--primary-line);
 }
+.tpl-grid-section { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .grid-editor { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 14px; width: 100%; }
 .grid-main { min-width: 0; }
 .grid-rows { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow: auto; padding-right: 2px; }
