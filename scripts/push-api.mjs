@@ -68,9 +68,10 @@ const committerDate = git('git log -1 --pretty=%cI').trim()
 // 注意：execSync 走 cmd.exe，`HEAD^` 里的 ^ 会被 shell 吃掉，必须用 HEAD~1
 const parentSha = git('git rev-parse HEAD~1').trim()
 
-const files = git('git diff-tree --no-commit-id --name-only -r HEAD')
+// core.quotepath=false：中文文件名不要转义成 \xxx，否则 cat-file 找不到路径
+const files = git('git -c core.quotepath=false diff-tree --no-commit-id --name-only -r HEAD')
   .split('\n')
-  .map((s) => s.trim())
+  .map((x) => x.trim())
   .filter(Boolean)
 
 console.log(`提交 ${headSha.slice(0, 7)} · ${files.length} 个文件 · 父提交 ${parentSha.slice(0, 7)}`)
@@ -85,7 +86,7 @@ if (remoteSha === headSha) {
   const tree = []
   for (const file of files) {
     // 取 git 对象库里的内容（LF），与本地提交的树逐字节一致
-    const content = execSync(`git cat-file blob ${headSha}:${file}`, { maxBuffer: 64 * 1024 * 1024 })
+    const content = execSync(`git cat-file blob ${headSha}:"${file}"`, { maxBuffer: 64 * 1024 * 1024 })
     const blob = await api('POST', `/repos/${REPO}/git/blobs`, {
       content: content.toString('base64'),
       encoding: 'base64'
