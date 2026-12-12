@@ -70,7 +70,26 @@
             <el-option label="记录更新后" value="updated" />
             <el-option label="记录删除后" value="deleted" />
             <el-option label="按计划定时执行" value="schedule" />
+            <el-option label="时间字段到达（定时检查）" value="timeReached" />
           </el-select>
+          <div v-if="form.event === 'timeReached'" class="col" style="gap: 6px; margin-top: 10px">
+            <div class="tiny muted">
+              每隔一段时间扫一次数据表，把「时间字段已经早于/晚于当前时间」且还没触发过的记录跑一遍，每条记录只触发一次。
+              条件里请至少加一条「早于当前时间」或「晚于当前时间」。
+            </div>
+            <div class="row" style="gap: 8px">
+              <span class="tiny muted">每</span>
+              <el-input-number v-model="form.schedule_minutes" :min="1" :max="1440" size="small" controls-position="right" style="width: 110px" />
+              <span class="tiny muted">分钟检查一次</span>
+            </div>
+            <div
+              v-if="!hasTimeCondition"
+              class="tiny"
+              style="color: var(--el-color-warning)"
+            >
+              还没有时间条件：在下面「触发条件」里选一个日期字段，操作符选「早于当前时间」或「晚于当前时间」。
+            </div>
+          </div>
           <div v-if="form.event === 'schedule'" class="row" style="gap: 8px; margin-top: 10px">
             <span class="tiny muted">每</span>
             <el-input-number v-model="form.schedule_minutes" :min="1" :max="1440" size="small" controls-position="right" style="width: 110px" />
@@ -115,10 +134,10 @@
             <el-select v-model="c.field" size="small" placeholder="字段" style="width: 130px">
               <el-option v-for="f in condFields(c)" :key="f.name" :label="f.title" :value="f.name" />
             </el-select>
-            <el-select v-model="c.op" size="small" style="width: 110px">
-              <el-option v-for="o in OPERATORS" :key="o.value" :label="o.label" :value="o.value" />
+            <el-select v-model="c.op" size="small" style="width: 132px">
+              <el-option v-for="o in FLOW_OPERATORS" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
-            <template v-if="!NO_VALUE_OPS.has(c.op)">
+            <template v-if="!flowNoValue(c.op)">
               <template v-if="isCondDate(c)">
                 <el-select
                   :model-value="isDynamicTime(c.value) ? 'dynamic' : 'fixed'"
@@ -320,11 +339,45 @@
 
           <!-- 通知 -->
           <div v-else class="col" style="gap: 8px">
-            <el-input
-              v-model="a.message"
-              size="small"
-              placeholder="例如：合同「{{title}}」金额 {{amount}} 已创建，请及时审批"
-            />
+            <div class="row" style="gap: 6px; align-items: flex-start">
+              <el-input
+                v-model="a.message"
+                size="small"
+                class="grow"
+                type="textarea"
+                :rows="2"
+                placeholder="例如：合同「{{title}}」金额 {{amount}} 已创建，请及时审批"
+              />
+              <div class="col" style="gap: 4px; flex: 0 0 150px">
+                <el-select
+                  :model-value="''"
+                  size="small"
+                  filterable
+                  placeholder="+ 插入字段"
+                  @update:model-value="(n) => insertToken(a, n)"
+                >
+                  <el-option-group
+                    v-for="g in notifyFieldGroups"
+                    :key="g.name"
+                    :label="g.name"
+                  >
+                    <el-option v-for="f in g.items" :key="f.name" :label="f.title" :value="f.name">
+                      <span>{{ f.title }}</span>
+                      <span class="tiny muted mono" style="float: right">{{ f.name }}</span>
+                    </el-option>
+                  </el-option-group>
+                </el-select>
+                <div class="row" style="gap: 4px; flex-wrap: wrap">
+                  <el-button
+                    v-for="t in NOTIFY_TOKENS"
+                    :key="t.value"
+                    size="small"
+                    text
+                    @click="insertRaw(a, t.value)"
+                  >{{ t.label }}</el-button>
+                </div>
+              </div>
+            </div>
             <div class="tiny muted">
               通知会写进本流程的执行日志（在「日志」里查看），模板里可以用 <code class="mono">{{字段名}}</code> 取触发记录的值。
               需要发到微信/钉钉时，请改用「调用外部接口」。
@@ -363,6 +416,17 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api.js'
 import { OPERATORS, NO_VALUE_OPS } from '../utils/rules.js'
+
+/* 流程条件额外支持「与当前时间比较」，供时间字段触发使用 */
+const TIME_OPERATORS = [
+  { value: 'beforeNow', label: '早于当前时间' },
+  { value: 'afterNow', label: '晚于当前时间' },
+  { value: 'beforeNowDay', label: '早于/等于今天' },
+  { value: 'afterNowDay', label: '晚于/等于今天' }
+]
+const FLOW_OPERATORS = [...OPERATORS, ...TIME_OPERATORS]
+const FLOW_NO_VALUE = new Set([...NO_VALUE_OPS, ...TIME_OPERATORS.map((o) => o.value)])
+const flowNoValue = (op) => FLOW_NO_VALUE.has(op)
 import { DYNAMIC_DATE_OPTIONS, isDynamicTime } from '../utils/dateExpr.js'
 
 const flows = ref([])
@@ -391,7 +455,11 @@ const actionLabel = (t) =>
 
 const collectionTitle = (name) => collections.value.find((c) => c.name === name)?.title || name
 const eventLabel = (f) =>
-  f.event === 'schedule' ? `每 ${f.schedule_minutes} 分钟` : { created: '创建后', updated: '更新后', deleted: '删除后' }[f.event] || f.event
+  f.event === 'schedule'
+    ? `每 ${f.schedule_minutes} 分钟`
+    : f.event === 'timeReached'
+      ? `每 ${f.schedule_minutes || 5} 分钟检查时间字段`
+      : { created: '创建后', updated: '更新后', deleted: '删除后' }[f.event] || f.event
 
 function actionSummary(a) {
   if (a.type === 'updateRelated') {
@@ -402,14 +470,19 @@ function actionSummary(a) {
 }
 
 function triggerText(f) {
-  const base = f.event === 'schedule' ? `每 ${f.schedule_minutes} 分钟` : `当「${f.collection_name}」记录${{ created: '创建', updated: '更新', deleted: '删除' }[f.event] || f.event}后`
+  const base =
+    f.event === 'schedule'
+      ? `每 ${f.schedule_minutes} 分钟`
+      : f.event === 'timeReached'
+        ? `每 ${f.schedule_minutes || 5} 分钟检查「${f.collection_name}」的时间字段`
+        : `当「${f.collection_name}」记录${{ created: '创建', updated: '更新', deleted: '删除' }[f.event] || f.event}后`
   const conds = (f.condition?.conditions || []).filter((c) => c.field)
   if (!conds.length) return base
   const text = conds
     .map((c) => {
       const src = c.collection ? `${collectionTitle(c.collection)}.` : ''
-      return `${src}${c.field} ${OPERATORS.find((o) => o.value === c.op)?.label || c.op}${
-        NO_VALUE_OPS.has(c.op) ? '' : ' ' + c.value
+      return `${src}${c.title || c.field} ${FLOW_OPERATORS.find((o) => o.value === c.op)?.label || c.op}${
+        flowNoValue(c.op) ? '' : ' ' + (c.value ?? '')
       }`
     })
     .join(f.condition.logic === 'or' ? ' 或 ' : ' 且 ')
@@ -464,6 +537,47 @@ function addCondition() {
 }
 
 const relationFields = computed(() => fields.value.filter((f) => f.type === 'relation' && f.relation_target))
+
+/** 是否已有「与当前时间比较」的条件 */
+const hasTimeCondition = computed(() =>
+  (form.condition?.conditions || []).some((c) => FLOW_NO_VALUE.has(c.op) && TIME_OPERATORS.some((t) => t.value === c.op))
+)
+
+/* 通知模板：按类型分组插入字段，避免手敲 {{字段名}} */
+const NOTIFY_TOKENS = [
+  { label: '今天', value: '{{today}}' },
+  { label: '当前时间', value: '{{now}}' }
+]
+
+const notifyFieldGroups = computed(() => {
+  const groupOf = (t) =>
+    ['string', 'text', 'richtext', 'phone', 'email', 'url', 'location'].includes(t)
+      ? '文本'
+      : ['number', 'integer', 'money', 'percent', 'progress', 'duration', 'rating'].includes(t)
+        ? '数值'
+        : ['date', 'datetime'].includes(t)
+          ? '日期时间'
+          : ['select', 'multiselect', 'boolean'].includes(t)
+            ? '选项'
+            : ['relation', 'lookup', 'auto_number', 'user', 'users'].includes(t)
+              ? '关联与自动'
+              : '其他'
+  const map = new Map()
+  for (const f of fields.value) {
+    const k = groupOf(f.type)
+    if (!map.has(k)) map.set(k, [])
+    map.get(k).push(f)
+  }
+  return [...map.entries()].map(([name, items]) => ({ name, items }))
+})
+
+function insertRaw(action, text) {
+  action.message = `${action.message || ''}${text}`
+}
+
+function insertToken(action, name) {
+  if (name) insertRaw(action, `{{${name}}}`)
+}
 const relatedFields = ref({})
 
 async function loadRelated(name) {
@@ -547,6 +661,10 @@ message('已完成自动化处理')`
 async function save() {
   if (!form.name.trim()) return ElMessage.warning('请填写流程名称')
   if (!form.collection_name) return ElMessage.warning('请选择数据表')
+  if (form.event === 'timeReached' && !hasTimeCondition.value) {
+    return ElMessage.warning('时间字段触发需要至少一条「早于当前时间 / 晚于当前时间」的条件')
+  }
+  if (form.event === 'timeReached') form.schedule_minutes = Number(form.schedule_minutes) || 5
   saving.value = true
   try {
     const payload = JSON.parse(JSON.stringify(form))
@@ -557,6 +675,10 @@ async function save() {
         delete c.viaMode
       }
       return c
+    })
+    payload.condition.conditions = (payload.condition.conditions || []).map((c) => {
+      const f = fields.value.find((x) => x.name === c.field)
+      return f ? { ...c, title: f.title } : c
     })
     if (editing.value) await api.updateFlow(editing.value.id, payload)
     else await api.createFlow(payload)
@@ -575,6 +697,16 @@ async function toggle(f, v) {
     await api.updateFlow(f.id, { ...f, enabled: v })
     f.enabled = v
     ElMessage.success(v ? '已启用' : '已停用')
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function scanNow(f) {
+  try {
+    const res = await api.scanFlow(f.id)
+    res.affected ? ElMessage.success(res.message) : ElMessage.info(res.message)
+    await load()
   } catch (e) {
     ElMessage.error(e.message)
   }

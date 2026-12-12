@@ -33,10 +33,11 @@
         </div>
         <el-form-item
           v-show="!hiddenByGroup(f)"
+          :data-field="f.name"
           :label="f.title"
           :prop="f.name"
           :class="{ 'span-2': spanOf(f) }"
-          :required="states[f.name]?.required"
+          :required="states[f.name]?.required && canRequire(f)"
         >
           <!-- 开关 -->
           <el-switch v-if="f.type === 'boolean'" v-model="form[f.name]" :disabled="isDisabled(f)" />
@@ -552,7 +553,7 @@ const rules = computed(() => {
   for (const f of props.fields) {
     if (!states.value[f.name]?.visible) continue
     const arr = []
-    if (states.value[f.name]?.required) {
+    if (states.value[f.name]?.required && canRequire(f)) {
       arr.push({ required: true, message: `请填写${f.title}`, trigger: ['blur', 'change'] })
     }
     if (f.type === 'email' && form[f.name]) {
@@ -568,6 +569,59 @@ const rules = computed(() => {
   }
   return out
 })
+
+/** 平台自动填充的字段不能手工填，不能设必填 */
+const AUTO_FILL_TYPES = ['auto_number', 'lookup', 'created_at', 'updated_at', 'created_by', 'updated_by']
+const canRequire = (f) => !AUTO_FILL_TYPES.includes(f.type)
+
+/** 校验失败时：切到该字段所在标签页、滚动到它并聚焦 */
+function revealField(name) {
+  const g = groups.value.find((x) => x.fields.includes(name))
+  if (g && layoutMode.value === 'tabs' && groups.value.length > 1) activeGroup.value = g.key
+  nextTick(() => {
+    const root = formRef.value?.$el
+    if (!root) return
+    const item = root.querySelector(`[data-field="${name}"]`)
+    if (!item) return
+    item.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const input = item.querySelector('input:not([type="hidden"]), textarea, .el-select__wrapper')
+    setTimeout(() => input && input.focus?.(), 220)
+    item.classList.add('field-flash')
+    setTimeout(() => item.classList.remove('field-flash'), 2600)
+  })
+}
+
+/** 提交前的兜底必填检查：不依赖表单项是否已经渲染 */
+function missingRequired() {
+  return props.fields.filter((f) => {
+    if (AUTO_FILL_TYPES.includes(f.type)) return false
+    const st = states.value[f.name]
+    if (!st?.visible || !st?.required) return false
+    const v = form[f.name]
+    return v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)
+  })
+}
+
+async function validateAll() {
+  const missing = missingRequired()
+  if (missing.length) {
+    revealField(missing[0].name)
+    try {
+      await formRef.value.validate()
+    } catch {
+      /* el-form 可能还没渲染出这些字段，忽略 */
+    }
+    throw { [missing[0].name]: [{ message: `请填写${missing[0].title}` }] }
+  }
+  try {
+    return await formRef.value.validate()
+  } catch (err) {
+    // element-plus 抛的是 { 字段名: [{ message }] }
+    const first = err && typeof err === 'object' ? Object.keys(err)[0] : ''
+    if (first) revealField(first)
+    throw err
+  }
+}
 
 const spanOf = (f) => ['text', 'json', 'multiselect', 'file', 'image'].includes(f.type)
 const isDisabled = (f) => props.disabled || states.value[f.name]?.disabled || !!f.rules?.computed
@@ -594,7 +648,7 @@ onMounted(async () => {
 })
 
 defineExpose({
-  validate: () => formRef.value.validate(),
+  validate: validateAll,
   clearValidate: () => formRef.value?.clearValidate(),
   getForm: () => ({ ...form })
 })
@@ -602,6 +656,12 @@ defineExpose({
 
 <style scoped>
 /* 表单分组：切换条 + 跨行标题 */
+.field-flash :deep(.el-input__wrapper),
+.field-flash :deep(.el-textarea__inner),
+.field-flash :deep(.el-select__wrapper) {
+  box-shadow: 0 0 0 2px var(--el-color-warning) inset !important;
+  transition: box-shadow .2s;
+}
 .form-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .form-tab {
   display: inline-flex; align-items: center; gap: 6px;

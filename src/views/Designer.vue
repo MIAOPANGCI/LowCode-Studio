@@ -181,7 +181,39 @@
             </div>
 
             <div class="panel-section">
-              <div class="panel-label">显示列（{{ (selected.config.columns || []).length }}）</div>
+              <div class="panel-label">列顺序（{{ (selected.config.columns || []).length }} 列，拖拽调整）</div>
+              <div class="tiny muted" style="margin-bottom: 6px">
+                拖动标签调整列的先后顺序；没在下面的列表里勾选的列不会显示。
+              </div>
+              <div
+                class="field-drop"
+                :class="{ over: colDrop === 'end' }"
+                @dragover.prevent
+                @drop.prevent="colDropToEnd"
+              >
+                <div
+                  v-for="(n, i) in selected.config.columns || []"
+                  :key="n"
+                  class="field-chip-drag"
+                  :class="{ dragging: colDrag === i }"
+                  draggable="true"
+                  @dragstart="colDragStart(i)"
+                  @dragend="colDragEnd"
+                  @dragover.prevent="colDragOver(i)"
+                  @drop.stop.prevent="colDropTo(i)"
+                >
+                  <el-icon class="grip"><Rank /></el-icon>
+                  <span class="grow ellipsis">{{ fieldTitle(n) }}</span>
+                  <el-icon class="rm" title="移出" @click="removeColumn(n)"><Close /></el-icon>
+                </div>
+                <div v-if="!(selected.config.columns || []).length" class="tiny muted" style="padding: 2px 4px">
+                  还没有显示列，在下面勾选
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-section">
+              <div class="panel-label">可选列</div>
               <el-checkbox-group v-model="selected.config.columns">
                 <div v-for="f in currentFields" :key="f.name" class="col-pick">
                   <el-checkbox :value="f.name">
@@ -242,17 +274,46 @@
                     <el-icon><Delete /></el-icon>
                   </el-button>
                 </div>
-                <el-select
-                  v-model="g.fields"
-                  multiple
-                  filterable
-                  collapse-tags
-                  :max-collapse-tags="2"
-                  size="small"
-                  placeholder="选择这个分组包含的字段"
-                  style="width: 100%"
+                <div
+                  class="field-drop"
+                  :class="{ over: dropTarget && dropTarget.group === i && !dropTarget.index }"
+                  @dragover.prevent
+                  @drop.prevent="onDropToGroupEnd(i)"
                 >
-                  <el-option v-for="f in currentFields" :key="f.name" :label="f.title" :value="f.name" />
+                  <div
+                    v-for="(n, fi) in g.fields"
+                    :key="n"
+                    class="field-chip-drag"
+                    :class="{ dragging: dragState && dragState.group === i && dragState.index === fi }"
+                    draggable="true"
+                    @dragstart="onDragStart(i, fi)"
+                    @dragend="onDragEnd"
+                    @dragover.prevent="onDragOver(i, fi)"
+                    @drop.stop.prevent="onDropToField(i, fi)"
+                  >
+                    <el-icon class="grip"><Rank /></el-icon>
+                    <span class="grow ellipsis">{{ fieldTitle(n) }}</span>
+                    <el-icon class="rm" title="移出分组" @click="removeFieldFromGroup(i, n)"><Close /></el-icon>
+                  </div>
+                  <div v-if="!g.fields.length" class="tiny muted" style="padding: 2px 4px">还没有字段，从下面添加</div>
+                </div>
+                <el-select
+                  :model-value="''"
+                  size="small"
+                  filterable
+                  placeholder="+ 添加字段到本组"
+                  style="width: 100%; margin-top: 6px"
+                  @update:model-value="(n) => addFieldToGroup(i, n)"
+                >
+                  <el-option
+                    v-for="f in availableFieldsFor(i)"
+                    :key="f.name"
+                    :label="f.title"
+                    :value="f.name"
+                  >
+                    <span>{{ f.title }}</span>
+                    <span class="tiny muted mono" style="float: right">{{ f.name }}</span>
+                  </el-option>
                 </el-select>
               </div>
 
@@ -392,6 +453,123 @@ function ensureLayout() {
   })
 }
 
+const dragState = ref(null)
+const dropTarget = ref(null)
+
+/* 显示列拖拽排序 */
+const colDrag = ref(null)
+const colDrop = ref(null)
+
+function colDragStart(i) {
+  colDrag.value = i
+  colDrop.value = null
+}
+function colDragEnd() {
+  colDrag.value = null
+  colDrop.value = null
+}
+function colDragOver(i) {
+  if (colDrag.value === null) return
+  colDrop.value = i
+}
+function colDropTo(i) {
+  const from = colDrag.value
+  colDrag.value = null
+  colDrop.value = null
+  if (from === null || from === i) return
+  const arr = selected.value.config.columns
+  const [item] = arr.splice(from, 1)
+  arr.splice(i, 0, item)
+}
+function colDropToEnd() {
+  const from = colDrag.value
+  colDrag.value = null
+  colDrop.value = null
+  if (from === null) return
+  const arr = selected.value.config.columns
+  const [item] = arr.splice(from, 1)
+  arr.push(item)
+}
+function removeColumn(name) {
+  selected.value.config.columns = (selected.value.config.columns || []).filter((n) => n !== name)
+}
+
+const fieldTitle = (name) => currentFields.value.find((f) => f.name === name)?.title || name
+
+/** 可加入第 i 组的字段：所有未被任何分组选中的字段 */
+function availableFieldsFor(i) {
+  const used = new Set(fmt.value.groups.flatMap((g, gi) => (gi === i ? [] : g.fields || [])))
+  return currentFields.value.filter((f) => !used.has(f.name))
+}
+
+/** 一个字段只能属于一个分组：加入前先把它从别的组移除 */
+function addFieldToGroup(i, name) {
+  if (!name || !fmt.value) return
+  fmt.value.groups.forEach((g, gi) => {
+    if (gi !== i) g.fields = (g.fields || []).filter((n) => n !== name)
+  })
+  const target = fmt.value.groups[i]
+  if (!target.fields.includes(name)) target.fields.push(name)
+}
+
+function removeFieldFromGroup(i, name) {
+  const g = fmt.value.groups[i]
+  if (g) g.fields = g.fields.filter((n) => n !== name)
+}
+
+function onDragStart(group, index) {
+  dragState.value = { group, index }
+  dropTarget.value = null
+}
+
+function onDragEnd() {
+  dragState.value = null
+  dropTarget.value = null
+}
+
+function onDragOver(group, index) {
+  if (!dragState.value) return
+  dropTarget.value = { group, index }
+}
+
+/** 拖到某个字段上：同组内调整顺序；跨组则移过去 */
+function onDropToField(group, index) {
+  const from = dragState.value
+  dropTarget.value = null
+  dragState.value = null
+  if (!from) return
+  const groups = fmt.value.groups
+  const name = groups[from.group]?.fields[from.index]
+  if (!name) return
+  if (from.group === group) {
+    const arr = groups[group].fields
+    arr.splice(from.index, 1)
+    arr.splice(index, 0, name)
+  } else {
+    groups[from.group].fields.splice(from.index, 1)
+    groups[group].fields.splice(index, 0, name)
+  }
+}
+
+/** 拖到分组空白处：放到末尾 */
+function onDropToGroupEnd(group) {
+  const from = dragState.value
+  if (!from) return
+  const groups = fmt.value.groups
+  const name = groups[from.group]?.fields[from.index]
+  dragState.value = null
+  dropTarget.value = null
+  if (!name) return
+  if (from.group === group) {
+    const arr = groups[group].fields
+    arr.splice(from.index, 1)
+    arr.push(name)
+  } else {
+    groups[from.group].fields.splice(from.index, 1)
+    groups[group].fields.push(name)
+  }
+}
+
 function addGroup() {
   ensureLayout()
   fmt.value.groups.push({
@@ -432,6 +610,11 @@ function autoGroup() {
   const used = new Set(groups.flatMap((g) => g.fields))
   const rest = currentFields.value.filter((f) => !used.has(f.name)).map((f) => f.name)
   if (rest.length) groups.push({ key: 'g_other', title: '其他', fields: rest })
+  // 兜底去重：一个字段只能出现在一个分组
+  const seen = new Set()
+  groups.forEach((g) => {
+    g.fields = g.fields.filter((n) => (seen.has(n) ? false : (seen.add(n), true)))
+  })
   fmt.value.groups = groups.filter((g) => g.fields.length)
 }
 
@@ -700,5 +883,27 @@ watch(() => route.params.id, load)
 .tip {
   margin-top: 18px; font-size: 11.5px; line-height: 1.7; color: var(--text-3);
   background: var(--panel-2); border: 1px dashed var(--line-strong); border-radius: 8px; padding: 10px;
+}
+
+/* 表单布局：可拖拽字段 */
+.field-drop {
+  display: flex; flex-wrap: wrap; gap: 5px; min-height: 30px;
+  padding: 6px; border: 1px dashed var(--line-strong); border-radius: 8px; background: var(--panel);
+}
+.field-drop.over { border-color: var(--primary); background: var(--primary-soft); }
+.field-chip-drag {
+  display: inline-flex; align-items: center; gap: 3px; max-width: 100%;
+  padding: 3px 6px; border-radius: 6px; font-size: 12px; cursor: grab; flex: 0 0 auto;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text-2);
+}
+.field-chip-drag:hover { border-color: var(--primary-line); color: var(--primary); }
+.field-chip-drag.dragging { opacity: .45; }
+.field-chip-drag .grip { cursor: grab; color: var(--text-3); font-size: 12px; flex: 0 0 auto; }
+.field-chip-drag .rm { cursor: pointer; color: var(--text-3); font-size: 12px; flex: 0 0 auto; }
+.field-chip-drag .rm:hover { color: var(--el-color-danger); }
+.field-chip-drag .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92px; }
+.layout-group {
+  padding: 8px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px;
+  background: var(--panel-2);
 }
 </style>

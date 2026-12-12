@@ -557,6 +557,49 @@ log(
 )
 await req('DELETE', '/api/pages/' + lpId)
 
+/* ---------------------- 12.3 时间字段触发（timeReached） ------------------ */
+const yesterday = (() => {
+  const d = new Date(Date.now() - 86400000)
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+})()
+const overdue = await req('POST', '/api/data/qa_all', {
+  title: 'QA 到期记录',
+  due_date: yesterday
+})
+log('造一条已到期的记录', overdue.status === 200, yesterday)
+
+const timeFlow = await req('POST', '/api/flows', {
+  name: 'QA 时间触发',
+  collection_name: 'qa_all',
+  event: 'timeReached',
+  condition: { logic: 'and', conditions: [{ field: 'due_date', op: 'beforeNowDay' }] },
+  actions: [{ type: 'notify', message: 'QA 到期：{{title}}（{{today}}）' }],
+  schedule_minutes: 5,
+  enabled: 1
+})
+const tfId = timeFlow.data?.id
+log('创建时间触发流程', !!tfId, String(timeFlow.status))
+
+const scan1 = await req('POST', `/api/flows/${tfId}/scan`)
+log('立即检查能扫到到期记录', scan1.status === 200 && scan1.data?.affected >= 1, JSON.stringify(scan1.data).slice(0, 80))
+
+const scan2 = await req('POST', `/api/flows/${tfId}/scan`)
+log('同一条记录不会重复触发', scan2.status === 200 && scan2.data?.affected === 0, JSON.stringify(scan2.data).slice(0, 80))
+
+const tfLogs = await req('GET', '/api/flows/logs?limit=5')
+const hitLog = (tfLogs.data || []).find((l) => l.flow_name === 'QA 时间触发')
+log('时间触发写入执行日志', !!hitLog && /QA 到期/.test(hitLog.message || ''), hitLog ? hitLog.message.slice(0, 50) : '无日志')
+
+const allFlows = (await req('GET', '/api/flows')).data || []
+const nonTime = allFlows.find((f) => f.event !== 'timeReached')
+const wrongScan = nonTime
+  ? await req('POST', `/api/flows/${nonTime.id}/scan`)
+  : { status: 400, data: { error: '没有非时间流程可测' } }
+log('非时间流程不能立即检查', wrongScan.status === 400, `flow=${nonTime?.name} ${wrongScan.status}`)
+
+await req('DELETE', '/api/flows/' + tfId)
+
 /* ------------------------------- 13 分享 --------------------------------- */
 const share = await req('POST', '/api/shares', { page_id: pageId, hours: 2 })
 const tokenShare = share.data?.token

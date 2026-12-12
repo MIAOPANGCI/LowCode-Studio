@@ -252,7 +252,7 @@ export async function ensureSeed() {
         { label: 'C', value: 'C', color: '#409eff' }
       ]
     }),
-    S('doc_no', '文件编号', 'string'),
+    S('doc_no', '文件编号', 'auto_number', { required: true, config: { prefix: 'WL', digits: 4, dateFormat: 'YYYYMMDD' } }),
     S('company', '公司名称', 'string'),
     S('category', '问题分类', 'select', {
       options: [
@@ -274,8 +274,8 @@ export async function ensureSeed() {
     S('lesson', '经验教训总结', 'text'),
     S('members', '小组成员', 'users'),
     S('promote_depts', '推广部门', 'string'),
-    S('img_before', '初始状态', 'image'),
-    S('img_after1', '优化后状态1', 'image'),
+    S('img_before', '初始状态', 'image', { required: true }),
+    S('img_after1', '优化后状态1', 'image', { required: true }),
     S('img_after2', '优化后状态2', 'image')
   ]
   lessonFields.forEach((f, i) => {
@@ -480,6 +480,64 @@ return { affected: ids.length };`
     3
   ])
 
+  /* 经验教训台账页（含 4 组的新建表单布局） */
+  const lessonPageRes = run('INSERT INTO sys_page (name,title,icon,sort,is_home) VALUES (?,?,?,?,?)', [
+    'lesson_list',
+    '经验教训',
+    'Notebook',
+    4,
+    0
+  ])
+  const lessonPageId = Number(lessonPageRes.lastInsertRowid)
+
+  run('INSERT INTO sys_block (page_id,type,title,collection_name,config,sort) VALUES (?,?,?,?,?,?)', [
+    lessonPageId,
+    'table',
+    '经验教训台账',
+    'lesson',
+    JSON.stringify({
+      columns: ['doc_no', 'year', 'company', 'category', 'project', 'customer_name', 'stage', 'record_date'],
+      pageSize: 10,
+      orderBy: 'id',
+      orderDir: 'desc',
+      searchable: true,
+      formLayout: {
+        mode: 'tabs',
+        columns: 2,
+        groups: [
+          {
+            key: 'l1',
+            title: '基本信息',
+            fields: ['year', 'promote_level', 'doc_no', 'company', 'category', 'sub_category', 'reporter', 'record_date']
+          },
+          {
+            key: 'l2',
+            title: '项目信息',
+            fields: ['project', 'customer_name', 'stage', 'product_class', 'dept', 'exec_date']
+          },
+          {
+            key: 'l3',
+            title: '问题与总结',
+            fields: ['problem', 'lesson', 'members', 'promote_depts']
+          },
+          {
+            key: 'l4',
+            title: '对比图片',
+            fields: ['img_before', 'img_after1', 'img_after2']
+          }
+        ]
+      },
+      actions: [
+        { key: 'create', title: '新建', type: 'create', scope: 'toolbar', icon: 'Plus', style: 'primary' },
+        { key: 'export', title: '导出', type: 'export', scope: 'toolbar', icon: 'Download' },
+        { key: 'refresh', title: '刷新', type: 'refresh', scope: 'toolbar', icon: 'Refresh' },
+        { key: 'edit', title: '编辑', type: 'edit', scope: 'row', style: 'primary' },
+        { key: 'delete', title: '删除', type: 'delete', scope: 'row', style: 'danger', confirm: '确定删除该记录？' }
+      ]
+    }),
+    1
+  ])
+
   /* ------------------------------- 数据 ---------------------------------- */
   const customers = [
     { name: '宁波精成车业', level: 'A', industry: 'auto', contact: '王海涛', phone: '13805741234', email: 'wang@jc-auto.cn', amount: 1860000, rating: 5, active: true, signed_at: '2023-04-12', remark: '年度框架协议，季度结算' },
@@ -607,7 +665,7 @@ return { affected: ids.length };`
     {
       year: '2026',
       promote_level: 'C',
-      doc_no: 'WL-C01-00-23-XX',
+      doc_no: 'WL-20260115-0001',
       company: '苏州万隆汽车零部件股份有限公司',
       category: 'design',
       sub_category: '包覆圆角设计',
@@ -783,6 +841,18 @@ return { affected: ids.length };`
         ]
       }
     })
+  ])
+
+  run('INSERT INTO sys_flow (name,collection_name,event,`condition`,actions,schedule_minutes,enabled) VALUES (?,?,?,?,?,?,1)', [
+    '交付到期提醒（时间触发）',
+    'showcase',
+    'timeReached',
+    JSON.stringify({
+      logic: 'and',
+      conditions: [{ field: 'due_date', op: 'beforeNowDay', title: '交付日期' }]
+    }),
+    JSON.stringify([{ type: 'notify', message: '工单「{{title}}」已到交付日期（{{due_date}}），请及时处理' }]),
+    10
   ])
 
   run('INSERT INTO sys_flow (name,collection_name,event,`condition`,actions,enabled) VALUES (?,?,?,?,?,1)', [

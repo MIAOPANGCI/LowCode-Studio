@@ -484,7 +484,10 @@ async function save() {
   if (!formRef.value) return
   try {
     await formRef.value.validate()
-  } catch {
+  } catch (err) {
+    const first = err && typeof err === 'object' ? Object.values(err)[0] : null
+    const msg = Array.isArray(first) ? first[0]?.message : ''
+    ElMessage.warning(msg || '请先填写必填项')
     return
   }
   saving.value = true

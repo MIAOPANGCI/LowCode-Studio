@@ -59,5 +59,6 @@ watch(() => route.params.id, load)
 </script>
 
 <style scoped>
+.runtime { width: 100%; max-width: 1680px; margin: 0 auto; }
 .rt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 </style>

@@ -134,6 +134,14 @@ CREATE TABLE IF NOT EXISTS sys_flow (
   created_at       TEXT DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS sys_flow_hit (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  flow_id    INTEGER NOT NULL,
+  record_id  INTEGER NOT NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_flow_hit ON sys_flow_hit(flow_id, record_id);
+
 CREATE TABLE IF NOT EXISTS sys_flow_log (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   flow_id    INTEGER,

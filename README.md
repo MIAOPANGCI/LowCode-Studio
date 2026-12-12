@@ -4,7 +4,7 @@
 
 对标 NocoBase 的「数据模型 + 区块 + 操作」三层结构。后端 Node + 内置 SQLite（零原生依赖），前端 Vue 3 + Element Plus。
 
-当前版本 **v0.2.12**，更新内容见 [CHANGELOG.md](./CHANGELOG.md)。
+当前版本 **v0.2.13**，更新内容见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ---
 

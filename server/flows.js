@@ -130,6 +130,15 @@ function compareOne(op, raw, value) {
   const v = resolveDateExpr(raw)
   const target = resolveDateExpr(value)
   switch (op) {
+    /* 与「当前时间」比较：定时检查用，记录里的时间早于/晚于此刻 */
+    case 'beforeNow':
+      return !isEmpty(v) && String(v) <= resolveDateExpr('{{now}}')
+    case 'afterNow':
+      return !isEmpty(v) && String(v) >= resolveDateExpr('{{now}}')
+    case 'beforeNowDay':
+      return !isEmpty(v) && String(v).slice(0, 10) <= resolveDateExpr('{{today}}')
+    case 'afterNowDay':
+      return !isEmpty(v) && String(v).slice(0, 10) >= resolveDateExpr('{{today}}')
     case 'eq':
       return String(v ?? '') === String(target ?? '')
     case 'ne':
@@ -291,18 +300,94 @@ onRecordEvent(handleEvent)
 /*  定时流程                                                                   */
 /* -------------------------------------------------------------------------- */
 
+/** 从流程条件里取出「与当前时间比较」的条件（beforeNow / afterNow / beforeNowDay / afterNowDay） */
+function timeRulesOf(flow) {
+  const list = Array.isArray(flow.condition) ? flow.condition : flow.condition?.conditions || []
+  return list.filter((c) => ['beforeNow', 'afterNow', 'beforeNowDay', 'afterNowDay'].includes(c.op) && c.field)
+}
+
+/**
+ * 时间字段触发：扫描满足「字段早于/晚于当前时间」且从未触发过的记录，逐条执行。
+ * 命中的记录写入 sys_flow_hit，保证同一条记录只触发一次。
+ */
+export async function scanTimeFlow(flow) {
+  const rules = timeRulesOf(flow)
+  if (!rules.length) return 0
+  const { driverOf, tableOf, getFields } = await import('./db.js')
+  const fields = getFields(flow.collection_name)
+  const drv = await driverOf(flow.collection_name)
+  const q = (n) => drv.quote(n)
+
+  const clauses = []
+  const params = []
+  for (const r of rules) {
+    if (!fields.some((f) => f.name === r.field)) continue
+    const col = q(r.field)
+    const now = new Date()
+    const pad = (n) => String(n).padStart(2, '0')
+    const iso = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+    const day = iso.slice(0, 10)
+    const cmp = { beforeNow: '<=', afterNow: '>=', beforeNowDay: '<=', afterNowDay: '>=' }[r.op]
+    const val = r.op.endsWith('Day') ? day : iso
+    // 时间字段与空值比较：跳过空值
+    clauses.push(`(${col} IS NOT NULL AND ${col} <> '' AND ${col} ${cmp} ?)`)
+    params.push(val)
+  }
+  if (!clauses.length) return 0
+  const where = clauses.join(' AND ')
+  const limit = drv.dialect === 'oracle' ? 'FETCH FIRST 200 ROWS ONLY' : 'LIMIT 200'
+  const sql = `SELECT * FROM ${q(tableOf(flow.collection_name))} WHERE ${where} AND id NOT IN (SELECT record_id FROM sys_flow_hit WHERE flow_id = ?) ORDER BY id ${limit}`
+  let rows = []
+  try {
+    rows = await drv.query(sql, [...params, flow.id])
+  } catch (e) {
+    logRun(flow, 'error', '时间检查失败：' + e.message)
+    return 0
+  }
+  let n = 0
+  for (const row of rows) {
+    const record = row
+    const res = await runFlow(flow, record, { manual: true })
+    if (!res.skipped) {
+      try {
+        run('INSERT OR IGNORE INTO sys_flow_hit (flow_id, record_id) VALUES (?,?)', [flow.id, record.id])
+      } catch {
+        run('INSERT INTO sys_flow_hit (flow_id, record_id) VALUES (?,?)', [flow.id, record.id])
+      }
+      n += 1
+    }
+  }
+  return n
+}
+
 let timer = null
 export function startScheduler() {
   if (timer) return
   const tick = async () => {
-    const due = listFlows().filter(
-      (f) => f.enabled && f.event === 'schedule' && Number(f.schedule_minutes) > 0
-    )
+    const flows = listFlows()
+
+    // 按计划定时执行
+    const due = flows.filter((f) => f.enabled && f.event === 'schedule' && Number(f.schedule_minutes) > 0)
     for (const flow of due) {
       const last = flow.last_run ? new Date(flow.last_run.replace(' ', 'T')) : new Date(0)
       const minutes = (Date.now() - last.getTime()) / 60000
       if (minutes >= Number(flow.schedule_minutes)) {
         await runFlow(flow, null, { manual: true })
+      }
+    }
+
+    // 时间字段到达（到期未处理 / 还没到时间）
+    const timeFlows = flows.filter(
+      (f) => f.enabled && f.event === 'timeReached' && Number(f.schedule_minutes) > 0
+    )
+    for (const flow of timeFlows) {
+      const last = flow.last_run ? new Date(flow.last_run.replace(' ', 'T')) : new Date(0)
+      const minutes = (Date.now() - last.getTime()) / 60000
+      if (minutes < Number(flow.schedule_minutes || 5)) continue
+      try {
+        await scanTimeFlow(flow)
+      } catch (e) {
+        console.error('[time-flow]', e.message)
       }
     }
   }

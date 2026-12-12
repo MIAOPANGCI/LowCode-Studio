@@ -31,8 +31,8 @@
       </div>
 
       <template v-else-if="page">
-        <div v-for="b in page.blocks" :key="b.id" class="card block">
-          <div v-if="b.type === 'table'" class="card" style="overflow: hidden">
+        <div v-for="b in page.blocks" :key="b.id" class="share-block">
+          <div v-if="b.type === 'table'" class="card" style="overflow: hidden; width: 100%">
             <SchemaTable
               :name="b.collection_name"
               :config="b.config"
@@ -41,9 +41,11 @@
               :share-token="token"
             />
           </div>
-          <div v-else class="card-body">
-            <div v-if="b.title" class="card-title" style="margin-bottom: 8px">{{ b.title }}</div>
-            <div class="rich" v-html="renderMd(b.config.content)" />
+          <div v-else class="card">
+            <div class="card-body">
+              <div v-if="b.title" class="card-title" style="margin-bottom: 8px">{{ b.title }}</div>
+              <div class="rich" v-html="renderMd(b.config.content)" />
+            </div>
           </div>
         </div>
         <div v-if="!page.blocks.length" class="card" style="padding: 40px">
@@ -132,8 +134,12 @@ onUnmounted(() => {
   height: 60px; background: var(--panel); border-bottom: 1px solid var(--line);
   display: flex; align-items: center; justify-content: space-between; padding: 0 24px; gap: 16px;
 }
-.share-body { flex: 1; padding: 20px 24px; max-width: 1440px; width: 100%; margin: 0 auto; }
-.block { margin-bottom: 16px; overflow: hidden; }
+.share-body { flex: 1; padding: 20px 24px; width: 100%; max-width: 1680px; margin: 0 auto; }
+.share-block { margin-bottom: 16px; width: 100%; }
+.share-block > .card { width: 100%; }
+@media (max-width: 900px) {
+  .share-body { padding: 14px; }
+}
 .share-foot {
   height: 44px; border-top: 1px solid var(--line); display: flex; align-items: center;
   justify-content: space-between; padding: 0 24px; background: var(--panel);

@@ -78,6 +78,7 @@ import { exportAll, importAll } from './backup.js'
 import {
   listFlows,
   getFlow,
+  scanTimeFlow,
   saveFlow,
   deleteFlow,
   listLogs,
@@ -1119,6 +1120,14 @@ app.delete('/api/flows/:id', requireWrite, wrap((req) => {
   deleteFlow(Number(req.params.id))
   return { ok: true }
 }))
+app.post('/api/flows/:id/scan', requireWrite, wrap(async (req) => {
+  const flow = getFlow(Number(req.params.id))
+  assert(flow, '流程不存在', 404)
+  assert(flow.event === 'timeReached', '只有「时间字段到达」的流程支持立即检查')
+  const affected = await scanTimeFlow(flow)
+  return { ok: true, affected, message: affected ? `已处理 ${affected} 条到期的记录` : '没有新的到期记录' }
+}))
+
 app.post('/api/flows/:id/run', requireWrite, wrap(async (req) => {
   const flow = getFlow(Number(req.params.id))
   assert(flow, '流程不存在', 404)

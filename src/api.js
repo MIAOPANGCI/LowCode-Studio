@@ -124,6 +124,7 @@ export const api = {
   updateFlow: (id, body) => request(`/api/flows/${id}`, { method: 'PUT', body }),
   deleteFlow: (id) => request(`/api/flows/${id}`, { method: 'DELETE' }),
   runFlow: (id, body) => request(`/api/flows/${id}/run`, { method: 'POST', body }),
+  scanFlow: (id) => request(`/api/flows/${id}/scan`, { method: 'POST' }),
 
   /* 角色与权限 */
   roles: () => request('/api/roles'),
