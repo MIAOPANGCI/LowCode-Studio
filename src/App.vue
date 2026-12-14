@@ -63,10 +63,10 @@
           <div class="user-chip">
             <div class="avatar">{{ (auth.user?.name || 'U').slice(0, 1) }}</div>
             <div class="grow" style="min-width: 0">
-              <div class="ellipsis" style="color: #dfe6f2; font-size: 12.5px">{{ auth.user?.name }}</div>
-              <div class="tiny" style="color: #66718a">{{ roleLabel }}</div>
+              <div class="ellipsis user-name">{{ auth.user?.name }}</div>
+              <div class="tiny user-role">{{ roleLabel }}</div>
             </div>
-            <el-icon style="color: #66718a"><ArrowUp /></el-icon>
+            <el-icon class="user-arrow"><ArrowUp /></el-icon>
           </div>
           <template #dropdown>
             <el-dropdown-menu>

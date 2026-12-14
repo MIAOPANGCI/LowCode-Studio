@@ -7,19 +7,29 @@
     @update:model-value="$emit('update:modelValue', $event)"
   >
     <el-form :model="form" label-position="top">
-      <el-form-item label="从常用预设开始（可选）">
-        <el-select
-          :model-value="presetKey"
-          placeholder="选择一个常用按钮，自动填好配置"
-          clearable
-          style="width: 100%"
-          @update:model-value="applyPreset"
-        >
-          <el-option v-for="p in PRESETS" :key="p.key" :label="p.label" :value="p.key">
-            <span>{{ p.label }}</span>
-            <span class="tiny muted" style="float: right">{{ p.desc }}</span>
-          </el-option>
-        </el-select>
+      <div class="btn-preview">
+        <div class="tiny muted" style="margin-bottom: 6px">效果预览（按钮会长成这样）</div>
+        <button type="button" class="pv-btn" :style="previewStyle">
+          <el-icon v-if="form.icon" style="margin-right: 4px"><component :is="form.icon" /></el-icon>
+          {{ form.title || '按钮文字' }}
+        </button>
+      </div>
+
+      <el-form-item label="从常用预设开始（点一下就填好）">
+        <div class="preset-grid">
+          <button
+            v-for="p in PRESETS"
+            :key="p.key"
+            type="button"
+            class="preset-card"
+            :class="{ active: presetKey === p.key }"
+            @click="applyPreset(p.key)"
+          >
+            <el-icon class="pc-icon"><component :is="p.data.icon || 'Pointer'" /></el-icon>
+            <span class="pc-title">{{ p.label }}</span>
+            <span class="pc-desc">{{ p.desc }}</span>
+          </button>
+        </div>
       </el-form-item>
 
       <div class="form-grid">
@@ -40,14 +50,25 @@
             <el-radio-button value="row">行内</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="按钮样式">
-          <el-select v-model="form.style" style="width: 100%">
-            <el-option label="默认" value="default" />
-            <el-option label="主要 primary" value="primary" />
-            <el-option label="成功 success" value="success" />
-            <el-option label="警告 warning" value="warning" />
-            <el-option label="危险 danger" value="danger" />
-          </el-select>
+        <el-form-item label="按钮外观（选一种，或自己配色）">
+          <div class="style-row">
+            <button
+              v-for="s2 in styleOptions"
+              :key="s2.value"
+              type="button"
+              class="style-chip"
+              :class="[`chip-${s2.value}`, { active: !form.color && form.style === s2.value }]"
+              @click="pickStyle(s2.value)"
+            >
+              {{ s2.label }}
+            </button>
+            <span class="tiny muted" style="align-self: center; margin: 0 4px">或</span>
+            <el-color-picker v-model="form.color" :predefine="presetColors" size="small" @change="onPickColor" />
+            <el-button v-if="form.color" link size="small" @click="form.color = ''">恢复</el-button>
+          </div>
+          <div class="tiny muted" style="margin-top: 4px">
+            点色块是预设外观；自己调色则以调的颜色为准（实心按钮、白字）。
+          </div>
         </el-form-item>
       </div>
 
@@ -163,8 +184,14 @@ const PRESETS = [
   {
     key: 'export',
     label: '导出',
-    desc: '工具栏 · 可选模板',
+    desc: '工具栏 · 导出 Excel / CSV',
     data: { title: '导出', type: 'export', scope: 'toolbar', style: 'default', icon: 'Download', confirm: '' }
+  },
+  {
+    key: 'print',
+    label: '打印',
+    desc: '工具栏 · 按版式出 PDF / 打印',
+    data: { title: '打印', type: 'print', scope: 'toolbar', style: 'default', icon: 'Printer', confirm: '' }
   },
   {
     key: 'refresh',
@@ -214,6 +241,16 @@ message('已标记完成')`
   }
 ]
 
+function pickStyle(v) {
+  form.style = v
+  form.color = ''
+}
+
+function onPickColor(v) {
+  if (!v) return
+  form.style = 'primary'
+}
+
 function applyPreset(key) {
   presetKey.value = key
   const preset = PRESETS.find((p) => p.key === key)
@@ -231,6 +268,23 @@ function applyPreset(key) {
   showResult.value = false
 }
 
+const styleOptions = [
+  { value: 'default', label: '普通' },
+  { value: 'primary', label: '主要' },
+  { value: 'success', label: '成功' },
+  { value: 'warning', label: '警告' },
+  { value: 'danger', label: '危险' }
+]
+
+const STYLE_COLOR = { primary: '#2d7ff9', success: '#22a06b', warning: '#e6a23c', danger: '#d64545', default: '#8b95a7' }
+
+/** 预览按钮的实际样子：选的颜色优先，否则按样式给个代表色 */
+const previewStyle = computed(() => {
+  const base = form.color || (form.style === 'default' ? '' : STYLE_COLOR[form.style])
+  if (!base) return { borderColor: 'var(--line)', color: 'var(--text-2)', background: 'transparent' }
+  return { background: base, borderColor: base, color: '#fff' }
+})
+
 const icons = ['Plus', 'Edit', 'Delete', 'Download', 'Refresh', 'Star', 'Check', 'Upload', 'Setting', 'Promotion', 'Printer', 'Search', 'Select']
 const actionTypes = [
   { value: 'create', label: '新建记录（打开表单）' },
@@ -244,7 +298,8 @@ const actionTypes = [
   { value: 'noop', label: '占位按钮' }
 ]
 
-const blank = () => ({ key: '', title: '', type: 'script', scope: 'toolbar', style: 'default', icon: '', confirm: '' })
+const blank = () => ({ key: '', title: '', type: 'script', scope: 'toolbar', style: 'default', icon: '', confirm: '', color: '' })
+const presetColors = ['#2f6f8f', '#1f7a5a', '#b8860b', '#c0392b', '#6a4f9f', '#2d7ff9', '#e6a23c']
 const form = reactive(blank())
 const scriptCode = ref('')
 const showResult = ref(false)
@@ -302,6 +357,31 @@ function save() {
 </script>
 
 <style scoped>
+.btn-preview { background: var(--panel-2); border: 1px dashed var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+.pv-btn { display: inline-flex; align-items: center; border: 1px solid var(--line); background: transparent; color: var(--text-2); border-radius: 8px; padding: 6px 14px; font-size: 12.5px; cursor: default; }
+.preset-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; }
+.preset-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel);
+  cursor: pointer; transition: all .15s; line-height: 1.35;
+}
+.preset-card:hover { border-color: var(--primary); background: var(--primary-soft); }
+.preset-card.active { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+.pc-icon { color: var(--text-3); font-size: 14px; }
+.pc-title { font-size: 12.5px; font-weight: 550; color: var(--text-1); }
+.pc-desc { font-size: 10.5px; color: var(--text-3); }
+.style-row { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; }
+.style-chip { border: 1px solid var(--line); background: var(--panel); color: var(--text-2); border-radius: 7px; padding: 4px 12px; font-size: 12px; cursor: pointer; }
+.chip-primary { border-color: #2d7ff9; color: #2d7ff9; }
+.chip-success { border-color: #22a06b; color: #22a06b; }
+.chip-warning { border-color: #e6a23c; color: #e6a23c; }
+.chip-danger { border-color: #d64545; color: #d64545; }
+.style-chip.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.chip-primary.active { background: #2d7ff9; border-color: #2d7ff9; }
+.chip-success.active { background: #22a06b; border-color: #22a06b; }
+.chip-warning.active { background: #e6a23c; border-color: #e6a23c; }
+.chip-danger.active { background: #d64545; border-color: #d64545; }
+
 .hint {
   background: #f6f9ff; border: 1px dashed #cfe0ff; color: #4a5f85;
   padding: 10px 12px; border-radius: 8px; font-size: 12px; line-height: 1.8;

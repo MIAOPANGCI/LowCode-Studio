@@ -44,6 +44,39 @@ import {
 import { renderTemplateHTML } from './template.js'
 import { buildXlsx } from './xlsx.js'
 import {
+  ooSettings,
+  saveOoSettings,
+  ooHealth,
+  ooConvert,
+  ooForcesave,
+  buildEditorConfig,
+  docKey,
+  getTempFile,
+  checkLinkSig,
+  verifyJwt
+} from './onlyoffice.js'
+import {
+  gridToXlsx,
+  fillXlsx,
+  ensureTemplateXlsx,
+  storeTemplateXlsx,
+  dropTemplateXlsx,
+  templateXlsx,
+  inspectXlsx,
+  refitPrintArea,
+  readTemplate
+} from './template-xlsx.js'
+import {
+  saveFile,
+  getFileByKey,
+  fileStats,
+  purgeOrphans,
+  purgeUrls,
+  migrateLegacyUploads,
+  urlsOfRecord,
+  FILE_TYPES
+} from './files.js'
+import {
   authenticate,
   authRequired,
   requireWrite,
@@ -352,7 +385,36 @@ app.get('/api/share/:token/export/:name', wrap(async (req, res) => {
   assert(blocks.some((b) => b.collection_name === req.params.name), '该数据表不在分享范围内', 403)
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
-  if (String(req.query.format || '').toLowerCase() === 'xlsx') {
+  const format = String(req.query.format || '').toLowerCase()
+  /* 分享页也能用 OnlyOffice 模板打印成 PDF */
+  const shareTpl = req.query.templateId ? readTemplate(req.query.templateId) : null
+  if (
+    shareTpl &&
+    shareTpl.collection_name === req.params.name &&
+    (shareTpl.config?.layout === 'onlyoffice' || format === 'pdf')
+  ) {
+    {
+      const t = shareTpl
+      const source = templateXlsx(t) || (await gridToXlsx(t.config?.grid || {}, { title: t.name, fields: getFields(t.collection_name) }))
+      const rows = await fetchRows(col.name, req.query, Math.min(Number(req.query.limit) || 1000, 5000))
+      const filled = await fillXlsx(source, {
+        collectionName: col.name,
+        rows,
+        layout: t.config?.onePerSheet ? 'sheet' : 'rows',
+        title: t.name
+      })
+      if (format === 'pdf') {
+        const pdf = await ooConvert(filled, { filetype: 'xlsx', outputtype: 'pdf', title: `${t.name}.xlsx` })
+        res.setHeader('Content-Type', 'application/pdf')
+        res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(t.name)}.pdf`)
+        return res.send(pdf)
+      }
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(t.name)}.xlsx`)
+      return res.send(filled)
+    }
+  }
+  if (format === 'xlsx') {
     const rows = await resolveRelationValues(col.name, col.fields, await fetchRows(col.name, req.query, 50000))
     const buf = await buildXlsx({ name: col.name, title: col.title }, rows, null)
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -487,6 +549,80 @@ app.get('/setup', (req, res) => {
 })
 
 /* -------------------------------------------------------------------------- */
+/*  附件读取（图片/附件存在库里，分享页、打印页也要能显示，故不走登录校验）     */
+/* -------------------------------------------------------------------------- */
+app.get('/api/file/:key', (req, res) => {
+  const f = getFileByKey(String(req.params.key || ''))
+  if (!f) return res.status(404).json({ error: '文件不存在或已被清理' })
+  const buf = Buffer.isBuffer(f.data) ? f.data : Buffer.from(f.data || [])
+  const mime = f.mime || 'application/octet-stream'
+  const download = String(req.query.dl || '') === '1'
+  const inlineOk = /^image\/|^application\/pdf$|^text\/plain$/.test(mime)
+  const name = encodeURIComponent(f.name || 'file')
+  res.setHeader('Content-Type', mime)
+  res.setHeader('Content-Length', buf.length)
+  res.setHeader('Cache-Control', 'private, max-age=604800')
+  res.setHeader(
+    'Content-Disposition',
+    `${download || !inlineOk ? 'attachment' : 'inline'}; filename*=UTF-8''${name}`
+  )
+  res.end(buf)
+})
+
+/* -------------------------------------------------------------------------- */
+/*  OnlyOffice 回调 / 文档下载（文档服务器没有登录态，用签名校验）               */
+/* -------------------------------------------------------------------------- */
+app.get('/api/oo/tmp/:key', (req, res) => {
+  const f = getTempFile(req.params.key)
+  if (!f) return res.status(404).end()
+  res.setHeader('Content-Type', f.mime)
+  res.setHeader('Content-Length', f.buf.length)
+  res.end(f.buf)
+})
+
+app.get('/api/oo/doc/:id', (req, res) => {
+  const id = Number(req.params.id)
+  const rev = Number(req.query.rev) || 0
+  if (!checkLinkSig(`doc:${id}:${rev}`, req.query.sig)) return res.status(403).end()
+  const tpl = readTemplate(id)
+  if (!tpl) return res.status(404).end()
+  const buf = templateXlsx(tpl) || null
+  if (!buf) return res.status(404).end()
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  res.setHeader('Content-Length', buf.length)
+  res.end(buf)
+})
+
+app.post('/api/oo/callback', wrap(async (req, res) => {
+  const id = Number(req.query.tpl)
+  const rev = Number(req.query.rev) || 0
+  assert(checkLinkSig(`cb:${id}:${rev}`, req.query.sig), '签名无效', 403)
+  const body = req.body || {}
+  /* 开了 JWT 的话，DS 会在 body 里带 token，或放在 Authorization 头 */
+  const cfg = ooSettings()
+  if (cfg.secret) {
+    const raw = body.token || String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
+    if (raw && !verifyJwt(raw, cfg.secret)) {
+      res.json({ error: 1 })
+      return
+    }
+  }
+  const status = Number(body.status)
+  /* 1=编辑中 4=无改动关闭 2=关闭待保存 6=强制保存 7=强制保存出错 */
+  if (status === 2 || status === 6) {
+    const src = body.url ? (String(body.url).startsWith('http') ? body.url : `${cfg.url}${body.url}`) : ''
+    if (src) {
+      const r = await fetch(src, { signal: AbortSignal.timeout(30000) })
+      assert(r.ok, '下载文档失败', 502)
+      const buf = Buffer.from(await r.arrayBuffer())
+      const tpl = readTemplate(id)
+      if (tpl) storeTemplateXlsx(tpl, buf, 'onlyoffice')
+    }
+  }
+  res.json({ error: 0 })
+}))
+
+/* -------------------------------------------------------------------------- */
 /*  以下接口都需要登录                                                         */
 /* -------------------------------------------------------------------------- */
 app.use('/api', authRequired)
@@ -599,8 +735,8 @@ app.post('/api/collections', requireDesign, wrap(async (req) => {
   for (const f of fields) {
     if (!f?.name || !isValidName(f.name)) continue
     run(
-      `INSERT INTO sys_field (collection_name,name,title,type,required,unique_flag,default_value,options,relation_target,relation_multiple,placeholder,rules,sort)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO sys_field (collection_name,name,title,type,required,unique_flag,default_value,options,relation_target,relation_multiple,placeholder,rules,config,sort)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         name,
         f.name,
@@ -614,6 +750,7 @@ app.post('/api/collections', requireDesign, wrap(async (req) => {
         f.relation_multiple ? 1 : 0,
         f.placeholder || '',
         JSON.stringify(f.rules || {}),
+        JSON.stringify(f.config || {}),
         sort++
       ]
     )
@@ -640,10 +777,22 @@ app.put('/api/collections/:name', requireDesign, wrap(async (req) => {
 app.delete('/api/collections/:name', requireDesign, wrap(async (req) => {
   const col = getCollection(req.params.name)
   assert(col, '数据表不存在', 404)
+  /* 先把这一张表里所有图片/附件收起来，删完表再清文件 */
+  let orphanUrls = []
+  try {
+    const fileFields = col.fields.filter((f) => FILE_TYPES.has(f.type))
+    if (fileFields.length) {
+      const rows = await fetchRows(col.name, {}, 50000)
+      orphanUrls = rows.flatMap((r) => urlsOfRecord(col.fields, r))
+    }
+  } catch (e) {
+    console.warn('[files] 回收附件失败：', e.message)
+  }
   await dropPhysicalTable(col.name)
   run('DELETE FROM sys_field WHERE collection_name = ?', [col.name])
   run('DELETE FROM sys_block WHERE collection_name = ?', [col.name])
   run('DELETE FROM sys_collection WHERE name = ?', [col.name])
+  if (orphanUrls.length) await purgeUrls(orphanUrls)
   return { ok: true }
 }))
 
@@ -709,7 +858,7 @@ app.put('/api/collections/:name/fields/:field', requireDesign, wrap(async (req) 
   }
   run(
     `UPDATE sys_field SET name=?, title=?, type=?, required=?, unique_flag=?, default_value=?,
-      options=?, relation_target=?, relation_multiple=?, placeholder=?, rules=? WHERE id=?`,
+      options=?, relation_target=?, relation_multiple=?, placeholder=?, rules=?, config=? WHERE id=?`,
     [
       f.name,
       f.title,
@@ -722,6 +871,7 @@ app.put('/api/collections/:name/fields/:field', requireDesign, wrap(async (req) 
       f.relation_multiple ? 1 : 0,
       f.placeholder || '',
       JSON.stringify(f.rules || {}),
+      JSON.stringify(f.config || {}),
       old.id
     ]
   )
@@ -733,8 +883,19 @@ app.delete('/api/collections/:name/fields/:field', requireDesign, wrap(async (re
   assert(col, '数据表不存在', 404)
   const f = getField(col.name, req.params.field)
   assert(f, '字段不存在', 404)
+  /* 字段删掉后，它引用的图片/附件也就没人用了 */
+  let orphanUrls = []
+  if (FILE_TYPES.has(f.type)) {
+    try {
+      const rows = await fetchRows(col.name, {}, 50000)
+      orphanUrls = rows.flatMap((r) => urlsOfRecord([f], r))
+    } catch (e) {
+      console.warn('[files] 回收附件失败：', e.message)
+    }
+  }
   await dropPhysicalColumn(col.name, f.name)
   run('DELETE FROM sys_field WHERE id = ?', [f.id])
+  if (orphanUrls.length) await purgeUrls(orphanUrls)
   return { ok: true, collection: getCollection(col.name) }
 }))
 
@@ -922,16 +1083,51 @@ app.get('/api/data/:name/export', wrap(async (req, res) => {
   }
   const fileName = template?.config?.fileName || `${col.name}-${Date.now()}`
   const scopedQuery = { ...req.query, ownBy: ownScopeOf(req.user) }
+  /* 列表里勾选后只导这几条：ids=1,2,3 */
+  const idFilter = String(req.query.ids || '')
+    .split(',')
+    .map((x) => Number(x))
+    .filter((x) => x > 0)
+  const pickIds = (rows) => (idFilter.length ? rows.filter((r) => idFilter.includes(Number(r.id))) : rows)
+  const format = String(req.query.format || '').toLowerCase()
+
+  /* 版式模板（OnlyOffice / 老格子版式）：填数据 → 直接给 .xlsx 或 PDF */
+  const layoutOf = template?.config?.layout
+  const isLayoutTpl = ['onlyoffice', 'grid'].includes(layoutOf)
+  if (isLayoutTpl && (format === 'xlsx' || format === 'pdf' || (layoutOf === 'onlyoffice' && !format))) {
+    const buf = template.config?.layout === 'onlyoffice' ? templateXlsx(template) : null
+    const source = buf || (await gridToXlsx(template.config?.grid || {}, { title: template.name, fields: getFields(template.collection_name) }))
+    const rows = pickIds(await fetchRows(col.name, scopedQuery, Math.min(Number(req.query.limit) || 2000, 5000)))
+    const filled = await fillXlsx(source, {
+      collectionName: col.name,
+      rows,
+      layout: template.config?.onePerSheet ? 'sheet' : 'rows',
+      title: template.name
+    })
+    if (format === 'pdf' || String(req.query.target || '') === 'pdf') {
+      const pdf = await ooConvert(filled, { filetype: 'xlsx', outputtype: 'pdf', title: `${fileName}.xlsx` })
+      res.setHeader('Content-Type', 'application/pdf')
+      res.setHeader(
+        'Content-Disposition',
+        `${String(req.query.inline || '') === '1' ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(fileName)}.pdf`
+      )
+      return res.send(pdf)
+    }
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}.xlsx`)
+    return res.send(filled)
+  }
+
   // Excel 导出（.xlsx）：表头样式 + 列宽 + 冻结首行 + 筛选器
-  if (String(req.query.format || '').toLowerCase() === 'xlsx') {
-    const rows = await resolveRelationValues(col.name, col.fields, await fetchRows(col.name, scopedQuery, 50000))
+  if (format === 'xlsx') {
+    const rows = await resolveRelationValues(col.name, col.fields, pickIds(await fetchRows(col.name, scopedQuery, 50000)))
     const buf = await buildXlsx({ name: col.name, title: col.title }, rows, template)
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
     res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileName)}.xlsx"`)
     return res.send(buf)
   }
   if (template?.config?.layout === 'grid') {
-    const rows = await fetchRows(col.name, scopedQuery, 2000)
+    const rows = pickIds(await fetchRows(col.name, scopedQuery, 2000))
     const html = await renderTemplateHTML(template, col.name, rows)
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileName)}.html"`)
@@ -1023,10 +1219,32 @@ app.post('/api/upload', requireWrite, wrap((req) => {
     buf.length <= MAX_UPLOAD_MB * 1024 * 1024,
     `文件不能超过 ${MAX_UPLOAD_MB}MB（单个字段的限额在字段配置里设置）`
   )
-  const ext = (path.extname(filename) || '').toLowerCase().replace(/[^.a-z0-9]/g, '') || '.bin'
-  const name = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`
-  fs.writeFileSync(path.join(UPLOAD_DIR, name), buf)
-  return { ok: true, url: `/uploads/${name}`, name: filename, size: buf.length }
+  /* 直接入库：备份一个 .db 就是全部，删数据时也能跟着清理 */
+  const saved = saveFile({
+    name: filename,
+    mime: m[1],
+    buf,
+    kind: 'upload',
+    actor: req.user?.name || req.user?.username || ''
+  })
+  return { ok: true, ...saved }
+}))
+
+/* --------------------------- 附件占用与孤儿清理 --------------------------- */
+app.get('/api/files/stats', requireAdmin, wrap(() => fileStats()))
+
+app.post('/api/files/purge', requireAdmin, wrap(async () => {
+  const res = await purgeOrphans()
+  return {
+    ok: true,
+    ...res,
+    message: `已清理 ${res.db + res.disk} 个没人引用的文件，释放 ${(res.bytes / 1024 / 1024).toFixed(1)}MB`
+  }
+}))
+
+app.post('/api/files/migrate-legacy', requireAdmin, wrap(async () => {
+  const res = await migrateLegacyUploads()
+  return { ok: true, ...res, message: `已把 ${res.moved} 个历史文件迁入数据库` }
 }))
 
 /* ------------------------------ 导出模板 -------------------------------- */
@@ -1065,22 +1283,167 @@ app.post('/api/templates/preview', wrap(async (req) => {
   return { html }
 }))
 
-app.get('/api/templates/:id/preview', wrap(async (req) => {
-  const t = get('SELECT * FROM sys_export_template WHERE id = ?', [req.params.id])
+app.get('/api/templates/:id/preview', wrap(async (req, res) => {
+  const t = readTemplate(req.params.id)
   assert(t, '模板不存在', 404)
-  const cfg = parseJSON(t.config, {})
-  assert(cfg.layout === 'grid', '只有版式模板支持打印预览')
   assert(canExport(req.user), '当前角色无权预览导出内容', 403)
   assertCollectionVisible(req.user, t.collection_name)
-  const rows = await fetchRows(t.collection_name, {}, Math.min(Number(req.query.limit) || 5, 50))
-  const html = await renderTemplateHTML({ ...t, config: cfg }, t.collection_name, rows)
+  const limit = Math.min(Number(req.query.limit) || 5, 50)
+  if (t.config.layout === 'onlyoffice') {
+    const pdf = await templatePdf(t, { limit })
+    res.setHeader('Content-Type', 'application/pdf')
+    res.setHeader('Content-Disposition', 'inline; filename="preview.pdf"')
+    return res.send(pdf)
+  }
+  assert(t.config.layout === 'grid', '只有版式模板支持打印预览')
+  const rows = await fetchRows(t.collection_name, {}, limit)
+  const html = await renderTemplateHTML(t, t.collection_name, rows)
   return { html }
 }))
 
 app.delete('/api/templates/:id', requireDesign, wrap((req) => {
+  const t = readTemplate(req.params.id)
+  if (t) dropTemplateXlsx(t)
   run('DELETE FROM sys_export_template WHERE id = ?', [req.params.id])
   return { ok: true }
 }))
+
+/* ---------------------------- OnlyOffice 服务配置 ---------------------------- */
+app.get('/api/onlyoffice', requireAdmin, wrap(async () => {
+  const cfg = ooSettings()
+  const health = await ooHealth()
+  return {
+    url: cfg.url,
+    publicBase: cfg.publicBase,
+    publicBaseDefault: `http://127.0.0.1:${readServerConfig().port}`,
+    enabled: cfg.enabled,
+    hasSecret: !!cfg.secret,
+    secretMask: cfg.secret ? `${cfg.secret.slice(0, 4)}****${cfg.secret.slice(-4)}` : '',
+    reachable: health.ok,
+    version: health.ok ? String(health.version || '').slice(0, 120) : '',
+    error: health.ok ? '' : health.error || '连不上文档服务器'
+  }
+}))
+
+app.put('/api/onlyoffice', requireAdmin, wrap((req) => {
+  const { url, secret, publicBase, enabled } = req.body || {}
+  const patch = { url, publicBase, enabled }
+  /* 密钥留空且带了 hasSecret 表示不修改 */
+  if (secret !== undefined && !(secret === '' && req.body.keepSecret)) patch.secret = secret
+  const next = saveOoSettings(patch)
+  return { ok: true, url: next.url, publicBase: next.publicBase, enabled: next.enabled, hasSecret: !!next.secret }
+}))
+
+app.post('/api/onlyoffice/test', requireAdmin, wrap(async (req) => {
+  const cfg = ooSettings()
+  const health = await ooHealth()
+  if (!health.ok) return { ok: false, message: `连不上 ${cfg.url}：${health.error || '没有响应'}` }
+  /* 再试一次转换，验证密钥对不对 */
+  try {
+    const wb = await gridToXlsx(
+      { cols: 1, rows: [{ type: 'data', cells: ['OnlyOffice 连接测试'] }] },
+      { title: 'test' }
+    )
+    const pdf = await ooConvert(wb, { filetype: 'xlsx', outputtype: 'pdf', title: 'test.xlsx' })
+    return { ok: true, message: `连接正常（${String(health.version || '').slice(0, 60)}），转换测试通过（${(pdf.length / 1024).toFixed(0)}KB）`, version: health.version }
+  } catch (e) {
+    return { ok: false, message: `服务器在，但转换失败：${e.message}` }
+  }
+}))
+
+/* ------------------------- 模板：OnlyOffice 设计 / 导出 ------------------------- */
+app.get('/api/templates/:id/design', requireDesign, wrap(async (req) => {
+  const t = readTemplate(req.params.id)
+  assert(t, '模板不存在', 404)
+  const cfg = ooSettings()
+  assert(cfg.url, '还没配置 OnlyOffice 文档服务器地址', 400)
+  await ensureTemplateXlsx(t, req.user?.name || '')
+  const fresh = readTemplate(t.id)
+  const { config, apiJs, key } = buildEditorConfig({
+    templateId: fresh.id,
+    rev: Number(fresh.xlsx_rev || 0),
+    title: fresh.name,
+    userName: req.user?.name || req.user?.username || '',
+    mode: 'edit'
+  })
+  return { apiJs, config, key, rev: Number(fresh.xlsx_rev || 0) }
+}))
+
+/* 关闭编辑器时强制保存一次，避免最后一次改动没落盘 */
+app.post('/api/templates/:id/oo/forcesave', requireDesign, wrap(async (req) => {
+  const t = readTemplate(req.params.id)
+  assert(t, '模板不存在', 404)
+  const res = await ooForcesave(docKey(t.id, Number(t.xlsx_rev || 0)))
+  return { ok: !!res.ok, error: res.error || '' }
+}))
+
+/* 导入自己在 Excel 里排好的 .xlsx 当模板 */
+/* 按「真有内容」的范围重设打印区域（贴进来的模板常被撑成几十行空白） */
+app.post('/api/templates/:id/refit-print-area', requireDesign, wrap(async (req) => {
+  const t = readTemplate(req.params.id)
+  assert(t, '模板不存在', 404)
+  const buf = templateXlsx(t)
+  assert(buf, '这个模板还没有设计内容', 400)
+  const out = await refitPrintArea(buf)
+  const saved = storeTemplateXlsx(t, out.buf, req.user?.name || '')
+  return { ok: true, rev: saved.rev, area: out.area, before: out.before }
+}))
+
+app.post('/api/templates/:id/import-xlsx', requireDesign, wrap(async (req) => {
+  const t = readTemplate(req.params.id)
+  assert(t, '模板不存在', 404)
+  const m = /^data:[^;]+;base64,(.+)$/.exec(req.body?.data || '')
+  assert(m, '文件格式不正确')
+  const buf = Buffer.from(m[1], 'base64')
+  assert(buf.length <= 30 * 1024 * 1024, '模板文件不要超过 30MB')
+  const info = await inspectXlsx(buf)
+  const saved = storeTemplateXlsx(t, buf, req.user?.name || '')
+  run('UPDATE sys_export_template SET config=? WHERE id=?', [
+    JSON.stringify({ ...t.config, layout: 'onlyoffice' }),
+    t.id
+  ])
+  return { ok: true, rev: saved.rev, sheets: info.sheets, sheet: info.sheet }
+}))
+
+/* 把老格子版式转成 Excel（转完就能在 OnlyOffice 里继续改） */
+app.post('/api/templates/:id/convert-to-excel', requireDesign, wrap(async (req) => {
+  const t = readTemplate(req.params.id)
+  assert(t, '模板不存在', 404)
+  const grid = t.config?.grid
+  /* 只认格子版式数据；没有就别拿空模板把已有设计覆盖掉 */
+  assert(grid?.rows?.length, '这个模板没有格子版式可以转换（新建的 Excel 版式直接设计就行）', 400)
+  const buf = await gridToXlsx(grid, { title: t.name, fields: getFields(t.collection_name) })
+  const saved = storeTemplateXlsx(t, buf, req.user?.name || '')
+  const cfg = { ...t.config, layout: 'onlyoffice', onePerSheet: !!t.config.onePerSheet }
+  run('UPDATE sys_export_template SET config=? WHERE id=?', [JSON.stringify(cfg), t.id])
+  return { ok: true, rev: saved.rev }
+}))
+
+app.get('/api/templates/:id/file', requireDesign, wrap(async (req, res) => {
+  const t = readTemplate(req.params.id)
+  assert(t, '模板不存在', 404)
+  const buf = templateXlsx(t)
+  assert(buf, '这个模板还没有 Excel 文件', 404)
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(t.name || 'template')}.xlsx`)
+  res.send(buf)
+}))
+
+/** 用模板 + 数据出 PDF（预览、打印、导出共用） */
+async function templatePdf(template, { limit = 200, query = {} } = {}) {
+  const cfg = ooSettings()
+  assert(cfg.enabled, 'OnlyOffice 未启用', 400)
+  const buf = templateXlsx(template)
+  assert(buf, '模板还没有设计内容，请先在 OnlyOffice 里保存一次', 400)
+  const rows = await fetchRows(template.collection_name, query, Math.min(Number(limit) || 200, 5000))
+  const filled = await fillXlsx(buf, {
+    collectionName: template.collection_name,
+    rows,
+    layout: template.config?.onePerSheet ? 'sheet' : 'rows',
+    title: template.name
+  })
+  return ooConvert(filled, { filetype: 'xlsx', outputtype: 'pdf', title: `${template.name}.xlsx` })
+}
 
 /* -------------------------------- 分享 ---------------------------------- */
 app.get('/api/shares', wrap(() => all(`
@@ -1402,6 +1765,26 @@ try {
 } catch (e) {
   console.error('[seed]', e.message)
 }
+/* 老页面的表格工具栏补一个「打印」按钮（放在导出旁边） */
+for (const b of all("SELECT * FROM sys_block WHERE type = 'table'")) {
+  try {
+    const cfg = parseJSON(b.config, {})
+    const acts = Array.isArray(cfg.actions) ? cfg.actions : []
+    if (!acts.length || !acts.some((a) => a.type === 'export')) continue
+    const needs = []
+    if (!acts.some((a) => a.type === 'print')) needs.push({ key: 'print', title: '打印', type: 'print', scope: 'toolbar', icon: 'Printer' })
+    if (!acts.some((a) => a.type === 'exportAll')) needs.push({ key: 'exportAll', title: '全部导出', type: 'exportAll', scope: 'toolbar', icon: 'Download' })
+    if (!acts.some((a) => a.type === 'printAll')) needs.push({ key: 'printAll', title: '全部打印', type: 'printAll', scope: 'toolbar', icon: 'Printer' })
+    if (!needs.length) continue
+    const base = acts.findIndex((a) => a.type === 'print')
+    const idx = base >= 0 ? base : acts.findIndex((a) => a.type === 'export')
+    acts.splice(idx + 1, 0, ...needs)
+    run('UPDATE sys_block SET config=? WHERE id=?', [JSON.stringify({ ...cfg, actions: acts }), b.id])
+  } catch {
+    /* 单个区块坏了不影响启动 */
+  }
+}
+
 // 老表补 created_by / updated_by（一次性，逐次启动检查）
 for (const c of all('SELECT name FROM sys_collection')) {
   try {

@@ -121,6 +121,19 @@ CREATE TABLE IF NOT EXISTS sys_export_template (
   created_at      TEXT DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS sys_file (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  file_key   TEXT UNIQUE NOT NULL,
+  name       TEXT DEFAULT '',
+  mime       TEXT DEFAULT 'application/octet-stream',
+  size       INTEGER DEFAULT 0,
+  data       BLOB,
+  kind       TEXT DEFAULT 'upload',
+  created_by TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_file_kind ON sys_file(kind);
+
 CREATE TABLE IF NOT EXISTS sys_flow (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   name             TEXT NOT NULL,
@@ -188,6 +201,10 @@ function ensureColumn(table, column, ddl) {
 }
 ensureColumn('sys_collection', 'datasource', 'datasource TEXT DEFAULT \'default\'')
 ensureColumn('sys_field', 'config', "config TEXT DEFAULT '{}'")
+/* 导出模板：OnlyOffice 在线设计产出的 .xlsx（存 sys_file，按 key 引用） */
+ensureColumn('sys_export_template', 'xlsx_key', "xlsx_key TEXT DEFAULT ''")
+ensureColumn('sys_export_template', 'xlsx_rev', 'xlsx_rev INTEGER DEFAULT 0')
+ensureColumn('sys_export_template', 'xlsx_at', 'xlsx_at TEXT')
 
 /* -------------------------------------------------------------------------- */
 /*  字段类型                                                                   */

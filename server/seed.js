@@ -1,5 +1,6 @@
 import path from 'node:path'
 import fs from 'node:fs'
+import zlib from 'node:zlib'
 import { all, get, run, db, tableOf, quote, DATA_DIR } from './db.js'
 import { insertRecord } from './data.js'
 import { hashPassword } from './auth.js'
@@ -306,6 +307,7 @@ export async function ensureSeed() {
     { key: 'create', title: '新建', type: 'create', scope: 'toolbar', icon: 'Plus', style: 'primary' },
     { key: 'bulkDelete', title: '批量删除', type: 'bulkDelete', scope: 'toolbar', icon: 'Delete', confirm: '确定删除选中的记录？' },
     { key: 'export', title: '导出', type: 'export', scope: 'toolbar', icon: 'Download' },
+{ key: 'print', title: '打印', type: 'print', scope: 'toolbar', icon: 'Printer' },
     { key: 'refresh', title: '刷新', type: 'refresh', scope: 'toolbar', icon: 'Refresh' }
   ]
   const rowActions = [
@@ -442,6 +444,7 @@ return { affected: ids.length };`
       actions: [
         { key: 'create', title: '新建', type: 'create', scope: 'toolbar', icon: 'Plus', style: 'primary' },
         { key: 'export', title: '导出', type: 'export', scope: 'toolbar', icon: 'Download' },
+{ key: 'print', title: '打印', type: 'print', scope: 'toolbar', icon: 'Printer' },
         { key: 'refresh', title: '刷新', type: 'refresh', scope: 'toolbar', icon: 'Refresh' },
         {
           key: 'finish',
@@ -530,6 +533,7 @@ return { affected: ids.length };`
       actions: [
         { key: 'create', title: '新建', type: 'create', scope: 'toolbar', icon: 'Plus', style: 'primary' },
         { key: 'export', title: '导出', type: 'export', scope: 'toolbar', icon: 'Download' },
+{ key: 'print', title: '打印', type: 'print', scope: 'toolbar', icon: 'Printer' },
         { key: 'refresh', title: '刷新', type: 'refresh', scope: 'toolbar', icon: 'Refresh' },
         { key: 'edit', title: '编辑', type: 'edit', scope: 'row', style: 'primary' },
         { key: 'delete', title: '删除', type: 'delete', scope: 'row', style: 'danger', confirm: '确定删除该记录？' }
@@ -641,24 +645,15 @@ return { affected: ids.length };`
 
   const seedImgDir = path.join(DATA_DIR, 'uploads', 'seed')
   fs.mkdirSync(seedImgDir, { recursive: true })
-  const svg = (label, color) =>
-    '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">' +
-    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
-    `<stop offset="0" stop-color="${color}" stop-opacity="0.95"/><stop offset="1" stop-color="#0b1220" stop-opacity="0.9"/>` +
-    '</linearGradient></defs>' +
-    '<rect width="640" height="400" fill="url(#g)"/>' +
-    '<path d="M90 300 L90 150 Q90 90 150 90 L480 90" fill="none" stroke="#8fd7ff" stroke-width="6"/>' +
-    '<circle cx="150" cy="90" r="34" fill="none" stroke="#ffd166" stroke-width="4"/>' +
-    `<text x="320" y="340" fill="#e6f3ff" font-size="26" font-family="sans-serif" text-anchor="middle">${label}</text>` +
-    '</svg>'
+  /* 占位图用 PNG（Excel 导出能直接嵌图；SVG 嵌不进去） */
   const images = {
-    before: path.join(seedImgDir, 'lesson-before.svg'),
-    after1: path.join(seedImgDir, 'lesson-after1.svg'),
-    after2: path.join(seedImgDir, 'lesson-after2.svg')
+    before: path.join(seedImgDir, 'lesson-before.png'),
+    after1: path.join(seedImgDir, 'lesson-after1.png'),
+    after2: path.join(seedImgDir, 'lesson-after2.png')
   }
-  fs.writeFileSync(images.before, svg('初始状态：R19 圆角', '#2f6f8f'), 'utf8')
-  fs.writeFileSync(images.after1, svg('优化后：R30 圆角', '#1f7a5a'), 'utf8')
-  fs.writeFileSync(images.after2, svg('增加排气孔', '#6a4f9f'), 'utf8')
+  if (!fs.existsSync(images.before)) fs.writeFileSync(images.before, gradientPng(640, 400, '#2f6f8f'))
+  if (!fs.existsSync(images.after1)) fs.writeFileSync(images.after1, gradientPng(640, 400, '#1f7a5a'))
+  if (!fs.existsSync(images.after2)) fs.writeFileSync(images.after2, gradientPng(640, 400, '#6a4f9f'))
 
   await insertRecord(
     'lesson',
@@ -682,9 +677,9 @@ return { affected: ids.length };`
       lesson: '将圆角大小增加到 R25 以上（目前 R30 左右），并在圆角处增加排气孔，可以改善表面褶皱、鼓包现象。',
       members: ['admin', 'manager'],
       promote_depts: '研发部 / 工程部',
-      img_before: '/uploads/seed/lesson-before.svg',
-      img_after1: '/uploads/seed/lesson-after1.svg',
-      img_after2: '/uploads/seed/lesson-after2.svg'
+      img_before: '/uploads/seed/lesson-before.png',
+      img_after1: '/uploads/seed/lesson-after1.png',
+      img_after2: '/uploads/seed/lesson-after2.png'
     },
     { silent: true, actor: '系统初始化' }
   )
@@ -945,4 +940,74 @@ function addPhysicalColumnSync(name, f) {
   if (cols.includes(f.name)) return
   const map = { number: 'REAL', money: 'REAL', percent: 'REAL', integer: 'INTEGER', boolean: 'INTEGER', rating: 'INTEGER' }
   db.exec(`ALTER TABLE ${quote(tableOf(name))} ADD COLUMN ${quote(f.name)} ${map[f.type] || 'TEXT'}`)
+}
+
+/* -------------------------------------------------------------------------- */
+/*  演示用占位图：不引第三方库，手写一个最小 PNG 编码（渐变 + 描边）             */
+/* -------------------------------------------------------------------------- */
+
+const CRC_TABLE = (() => {
+  const t = new Int32Array(256)
+  for (let n = 0; n < 256; n += 1) {
+    let c = n
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    t[n] = c
+  }
+  return t
+})()
+
+function crc32(buf) {
+  let c = 0xffffffff
+  for (let i = 0; i < buf.length; i += 1) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4)
+  len.writeUInt32BE(data.length, 0)
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data])
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(crc32(body), 0)
+  return Buffer.concat([len, body, crc])
+}
+
+/** 生成 w×h 的渐变占位图（左上为 color，右下压到深色 + 细描边） */
+export function gradientPng(w, h, color) {
+  const hex = String(color).replace('#', '')
+  const r0 = parseInt(hex.slice(0, 2), 16)
+  const g0 = parseInt(hex.slice(2, 4), 16)
+  const b0 = parseInt(hex.slice(4, 6), 16)
+  const deep = [11, 18, 32]
+  const raw = Buffer.alloc((w * 3 + 1) * h)
+  let o = 0
+  for (let y = 0; y < h; y += 1) {
+    raw[o] = 0
+    o += 1
+    for (let x = 0; x < w; x += 1) {
+      const t = Math.min(1, (x / w) * 0.6 + (y / h) * 0.6)
+      const edge = x < 3 || y < 3 || x > w - 4 || y > h - 4
+      const px = edge
+        ? [143, 215, 255]
+        : [
+            Math.round(r0 + (deep[0] - r0) * t),
+            Math.round(g0 + (deep[1] - g0) * t),
+            Math.round(b0 + (deep[2] - b0) * t)
+          ]
+      raw[o] = px[0]
+      raw[o + 1] = px[1]
+      raw[o + 2] = px[2]
+      o += 3
+    }
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(w, 0)
+  ihdr.writeUInt32BE(h, 4)
+  ihdr[8] = 8 // bit depth
+  ihdr[9] = 2 // truecolor
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', zlib.deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0))
+  ])
 }

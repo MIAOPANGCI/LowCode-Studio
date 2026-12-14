@@ -157,7 +157,23 @@ export function createResolver(collectionName) {
   /** 取字段定义，用于判断是不是图片等特殊类型 */
   const fieldOf = (token) => fieldMap.get(String(token || '').split('.')[0]) || null
 
-  return { renderCell, fieldOf }
+  /** 纯文本版（Excel 填充用，不做 HTML 转义） */
+  const renderText = async function (row, text) {
+    const raw = String(text ?? '')
+    const matches = [...raw.matchAll(/\{\{\s*([\w.+-]+)\s*\}\}/g)]
+    if (!matches.length) return raw
+    let out = ''
+    let last = 0
+    for (const m of matches) {
+      out += raw.slice(last, m.index)
+      out += await resolveToken(row, m[1])
+      last = m.index + m[0].length
+    }
+    out += raw.slice(last)
+    return out
+  }
+
+  return { renderCell, renderText, fieldOf, resolveToken, fields }
 }
 
 const ROW_LABEL = { title: '标题行', header: '表头行', data: '数据行', footer: '页脚行', sub: '副标题行' }

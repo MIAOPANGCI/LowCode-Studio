@@ -39,7 +39,7 @@
     <template v-else>
       <div v-for="(f, i) in fileList" :key="i" class="file-row">
         <el-icon><Document /></el-icon>
-        <a :href="f.url" target="_blank" class="grow ellipsis" style="font-size: 12.5px">{{ f.name }}</a>
+        <a :href="downloadUrl(f.url)" target="_blank" class="grow ellipsis" style="font-size: 12.5px">{{ f.name }}</a>
         <span class="tiny muted">{{ sizeText(f.size) }}</span>
         <el-button link type="danger" size="small" @click="removeFile(i)">
           <el-icon><Delete /></el-icon>
@@ -150,6 +150,8 @@ function removeFile(i) {
   emit('update:modelValue', list)
 }
 const sizeText = (n) => (!n ? '' : n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.round(n / 1024)}KB`)
+/** 附件走下载而不是浏览器内预览 */
+const downloadUrl = (url) => (url && url.startsWith('/api/file/') ? `${url}?dl=1` : url)
 </script>
 
 <style scoped>

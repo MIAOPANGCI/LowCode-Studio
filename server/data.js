@@ -12,6 +12,7 @@ import {
   driverOf,
   isAutoType
 } from './db.js'
+import { urlsOfRecord, purgeUrls } from './files.js'
 
 const SYSTEM_COLUMNS = ['id', 'created_at', 'updated_at']
 const OPS = new Set([
@@ -422,6 +423,13 @@ export async function updateRecord(collectionName, id, data, options = {}) {
     [...params, id]
   )
   const record = await getRecord(collectionName, id)
+  /* 换图/删附件：把被移除的文件一起清掉（仍被别处引用则保留） */
+  try {
+    const removed = urlsOfRecord(fields, before).filter((u) => !urlsOfRecord(fields, record).includes(u))
+    if (removed.length) await purgeUrls(removed)
+  } catch (e) {
+    console.warn('[files] 清理被移除的附件失败：', e.message)
+  }
   if (!options.silent) emit(collectionName, 'updated', { record, before })
   return record
 }
@@ -441,6 +449,14 @@ export async function deleteRecords(collectionName, ids, options = {}) {
       .join(',')})`,
     list
   )
+  /* 记录没了，图片/附件也不该留在库里 */
+  try {
+    const fields = getFields(collectionName)
+    const urls = records.flatMap((rec) => urlsOfRecord(fields, rec))
+    if (urls.length) await purgeUrls(urls)
+  } catch (e) {
+    console.warn('[files] 清理被删除记录的附件失败：', e.message)
+  }
   if (!options.silent) emit(collectionName, 'deleted', { record: records[0] || null, records })
   return Number(r.changes || 0)
 }
@@ -466,6 +482,14 @@ export async function fetchRows(collectionName, query = {}, limit = 5000) {
   const drv = await driverOf(collectionName)
   let { where, params } = await buildWhere(collectionName, query.filter, query.q, drv)
   ;({ where, params } = applyOwnScope(where, params, drv, query.ownBy))
+  /* 指定记录导出：ids=1,2,3（勾选后只导这几条） */
+  const idList = (Array.isArray(query.ids) ? query.ids : String(query.ids || '').split(','))
+    .map((x) => Number(x))
+    .filter((x) => Number.isFinite(x) && x > 0)
+  if (idList.length) {
+    where = `${where ? `${where} AND` : 'WHERE'} ${drv.quote('id')} IN (${idList.map(() => '?').join(',')})`
+    params = [...params, ...idList]
+  }
   let order = `${drv.quote('id')} DESC`
   if (query.sort && fields.some((f) => f.name === query.sort)) {
     order = `${drv.quote(query.sort)} ${String(query.order).toLowerCase() === 'desc' ? 'DESC' : 'ASC'}`

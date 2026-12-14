@@ -272,7 +272,9 @@ const okUp = await req('POST', '/api/upload', {
   filename: 'qa.png',
   data: 'data:image/png;base64,' + Buffer.from('fake-png-bytes').toString('base64')
 })
-log('上传成功返回地址', okUp.status === 200 && /^\/uploads\//.test(okUp.data.url || ''), JSON.stringify(okUp.data).slice(0, 80))
+log('上传成功返回库内地址', okUp.status === 200 && /^\/api\/file\/[a-f0-9]{24}$/.test(okUp.data.url || ''), JSON.stringify(okUp.data).slice(0, 80))
+const upGet = await fetch(BASE + okUp.data.url)
+log('上传的文件可直接取回', upGet.ok && upGet.headers.get('content-type') === 'image/png', String(upGet.status))
 
 /* ---------------------- 3.3 图片多张 / Excel 导出 ------------------------- */
 const multi = (await req('POST', '/api/data/qa_all', {

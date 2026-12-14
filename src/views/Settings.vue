@@ -155,6 +155,48 @@
 
       <!-- 导出模板 -->
       <el-tab-pane label="导出模板" name="templates">
+        <div class="card" style="margin-bottom: 14px">
+          <div class="card-head">
+            <div class="card-title">
+              OnlyOffice 文档服务器
+              <span class="card-sub">版式模板在真正的 Excel 里排版，导出/打印直接出 Excel 或 PDF</span>
+            </div>
+            <div class="row" style="gap: 8px">
+              <el-tag v-if="ooInfo.reachable" type="success" size="small" effect="plain">已连接</el-tag>
+              <el-tag v-else type="info" size="small" effect="plain">{{ ooInfo.configured ? '未连接' : '未配置' }}</el-tag>
+              <el-button size="small" :loading="ooTesting" @click="testOo">测试连接</el-button>
+              <el-button size="small" type="primary" :loading="ooSaving" @click="saveOo">保存</el-button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="form-grid" style="max-width: 980px">
+              <el-form-item label="服务地址（浏览器/SDK 用）">
+                <el-input v-model="ooForm.url" placeholder="http://127.0.0.1" />
+              </el-form-item>
+              <el-form-item label="本服务地址（文档服务器回连用）">
+                <el-input v-model="ooForm.publicBase" :placeholder="ooInfo.publicBaseDefault || 'http://127.0.0.1:3001'" />
+              </el-form-item>
+            </div>
+            <div class="form-grid" style="max-width: 980px">
+              <el-form-item label="JWT 密钥">
+                <el-input
+                  v-model="ooForm.secret"
+                  type="password"
+                  show-password
+                  :placeholder="ooInfo.hasSecret ? `已设置（${ooInfo.secretMask}），留空表示不修改` : '文档服务器 local.json 里的 secret'"
+                />
+              </el-form-item>
+              <el-form-item label="启用">
+                <el-switch v-model="ooForm.enabled" />
+              </el-form-item>
+            </div>
+            <div class="tiny muted">
+              <template v-if="ooInfo.reachable">连接正常 · {{ ooInfo.version || '文档服务器已响应' }}</template>
+              <template v-else>{{ ooInfo.error || '填好地址与密钥后点「测试连接」' }}</template>
+            </div>
+          </div>
+        </div>
+
         <div class="card">
           <div class="card-head">
             <div class="card-title">导出模板 <span class="card-sub">定制列、标题、页脚与文件名</span></div>
@@ -169,12 +211,18 @@
                 <span class="mono tiny">{{ row.collection_name }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="内容" min-width="220">
+            <el-table-column label="内容" min-width="240">
               <template #default="{ row }">
                 <span class="tiny muted">
-                  <template v-if="row.config.layout === 'grid'">
-                    版式模板 · {{ row.config.grid?.cols || 0 }} 列
-                    <template v-if="row.config.grid?.rows"> · {{ row.config.grid.rows.length }} 行</template>
+                  <template v-if="row.config.layout === 'onlyoffice'">
+                    Excel 版式
+                    <template v-if="row.xlsx_key"> · 已设计</template>
+                    <template v-else> · 还没设计</template>
+                    <template v-if="row.config.onePerSheet"> · 每条记录一页</template>
+                  </template>
+                  <template v-else-if="row.config.layout === 'grid'">
+                    <el-tag size="small" type="warning" effect="plain">已弃用</el-tag>
+                    格子版式 · {{ row.config.grid?.cols || 0 }} 列
                   </template>
                   <template v-else>
                     {{ (row.config.columns || []).length }} 列
@@ -184,15 +232,29 @@
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="180" align="right">
+            <el-table-column label="操作" width="240" align="right">
               <template #default="{ row }">
-                <el-button link type="primary" size="small" @click="openTemplate(row)">编辑</el-button>
+                <el-button
+                  v-if="row.config.layout === 'onlyoffice'"
+                  link
+                  type="primary"
+                  size="small"
+                  @click="openDesigner(row)"
+                >设计</el-button>
+                <el-button
+                  v-if="row.config.layout === 'onlyoffice' && row.xlsx_key"
+                  link
+                  size="small"
+                  @click="previewOo(row)"
+                >打印预览</el-button>
                 <el-button
                   v-if="row.config.layout === 'grid'"
                   link
+                  type="warning"
                   size="small"
-                  @click="previewSavedTemplate(row)"
-                >预览</el-button>
+                  @click="convertRowToExcel(row)"
+                >转 Excel</el-button>
+                <el-button link type="primary" size="small" @click="openTemplate(row)">编辑</el-button>
                 <el-button link type="danger" size="small" @click="removeTemplate(row)">删除</el-button>
               </template>
             </el-table-column>
@@ -202,7 +264,7 @@
         <el-dialog
           v-model="tmplDlg"
           :title="editingTemplate ? '编辑导出模板' : '新建导出模板'"
-          :width="tmplForm.layout === 'grid' ? '1060px' : '640px'"
+          :width="tmplForm.layout === 'grid' ? '1060px' : tmplForm.layout === 'onlyoffice' ? '960px' : '640px'"
           top="6vh"
         >
           <el-form label-position="top">
@@ -218,20 +280,75 @@
             </div>
             <el-form-item label="模板类型">
               <el-radio-group v-model="tmplForm.layout">
+                <el-radio-button value="onlyoffice">Excel 版式（OnlyOffice）</el-radio-button>
                 <el-radio-button value="table">表格（CSV）</el-radio-button>
-                <el-radio-button value="grid">版式（打印 / PDF）</el-radio-button>
               </el-radio-group>
               <span class="tiny muted" style="margin-left: 12px">
-                版式模式可以在格子里自由排版，导出为可直接打印的 HTML
+                <template v-if="tmplForm.layout === 'onlyoffice'">
+                  在 OnlyOffice 里像用 Excel 一样排版，导出 Excel / 打印 PDF 都按这个版式出
+                </template>
+                <template v-else>表格模式：勾选列，导出 CSV / Excel</template>
               </span>
             </el-form-item>
 
+            <!-- Excel 版式：OnlyOffice -->
+            <div v-if="tmplForm.layout === 'onlyoffice'" class="oo-panel">
+              <div class="oo-panel-main">
+                <div style="font-weight: 600; margin-bottom: 6px">版式设计</div>
+                <div class="oo-hint">
+                  点「保存并设计」打开 Excel 编辑器，合并单元格、边框、字号、列宽都能随便排。
+                </div>
+                <div class="oo-hint">
+                  在格子里写 <code class="mono">{{ fieldTokenHint }}</code> 就取这条记录的值；
+                  含占位符的那一行会按记录重复（勾了「每条记录一页」则一条记录一页）。
+                </div>
+                <div class="row" style="gap: 8px; margin-top: 12px; flex-wrap: wrap">
+                  <el-button type="primary" size="small" :loading="designOpening" @click="saveAndDesign">
+                    <el-icon style="margin-right: 4px"><Edit /></el-icon>保存并设计
+                  </el-button>
+                  <el-button v-if="editingTemplate?.xlsx_key" size="small" @click="openDesigner(editingTemplate)">
+                    继续设计
+                  </el-button>
+                  <el-button v-if="editingTemplate?.xlsx_key" size="small" @click="previewOo(editingTemplate)">
+                    打印预览
+                  </el-button>
+                  <el-button v-if="editingTemplate?.xlsx_key" size="small" text @click="downloadTplExcel(editingTemplate)">
+                    下载 Excel
+                  </el-button>
+                  <el-button v-if="editingTemplate" size="small" text :loading="importingXlsx" @click="pickXlsx">
+                    导入我的 Excel
+                  </el-button>
+                  <input ref="xlsxInput" type="file" accept=".xlsx" style="display: none" @change="onXlsxPicked" />
+                </div>
+                <el-checkbox v-model="tmplForm.onePerSheet" style="margin-top: 10px">
+                  每条记录一页（单据/合同用；不勾就是列表，数据行按记录往下排）
+                </el-checkbox>
+              </div>
+              <div class="oo-panel-side">
+                <div class="side-title">可用字段 <span class="tiny muted">点一下复制占位符</span></div>
+                <div class="oo-token-list">
+                  <div v-for="f in tmplFields" :key="f.name" class="oo-token" @click="copyToken(f.name)">
+                    {{ f.title }}<span class="mono">{{ fieldTag(f.name) }}</span>
+                  </div>
+                  <div v-if="!tmplFields.length" class="tiny muted">请先选择数据表</div>
+                </div>
+                <div class="oo-hint" style="margin-top: 8px">
+                  也支持 <code class="mono">{{ tagToday }}</code>、<code class="mono">{{ tagToday7 }}</code> 这类动态日期，
+                  关联字段可写 <code class="mono">{{ tagRelation }}</code>
+                </div>
+              </div>
+            </div>
+
             <div class="form-grid">
-              <el-form-item label="标题行（可选）"><el-input v-model="tmplForm.title" placeholder="客户名单" /></el-form-item>
+              <el-form-item v-if="tmplForm.layout !== 'onlyoffice'" label="标题行（可选）">
+                <el-input v-model="tmplForm.title" placeholder="客户名单" />
+              </el-form-item>
               <el-form-item label="文件名（可选）"><el-input v-model="tmplForm.fileName" placeholder="客户外发名单" /></el-form-item>
             </div>
-            <el-form-item label="副标题（可选）"><el-input v-model="tmplForm.subtitle" placeholder="仅用于对外沟通" /></el-form-item>
-            <el-form-item label="页脚（可选）"><el-input v-model="tmplForm.footer" placeholder="本表由系统自动生成" /></el-form-item>
+            <template v-if="tmplForm.layout !== 'onlyoffice'">
+              <el-form-item label="副标题（可选）"><el-input v-model="tmplForm.subtitle" placeholder="仅用于对外沟通" /></el-form-item>
+              <el-form-item label="页脚（可选）"><el-input v-model="tmplForm.footer" placeholder="本表由系统自动生成" /></el-form-item>
+            </template>
             <el-form-item v-if="tmplForm.layout === 'table'" label="导出列（勾选并调整顺序）">
               <div style="width: 100%">
                 <div v-for="(c, i) in tmplForm.columns" :key="c.field" class="tmpl-col">
@@ -248,164 +365,22 @@
             </el-form-item>
             
           </el-form>
-          <!-- 版式设计：放在 el-form 外层，避免和表单项的渲染互相影响 -->
+          <!-- 格子版式已弃用：老模板只保留导出，编辑请转成 Excel 版式 -->
           <div v-if="tmplForm.layout === 'grid'" class="tpl-grid-section">
-            <div class="panel-label" style="margin-bottom: 8px">版式设计</div>
-
-              <div class="grid-editor">
-                <div class="grid-main">
-                  <div class="row" style="gap: 10px; align-items: center; margin-bottom: 8px">
-                    <span class="tiny muted">列数</span>
-                    <el-input-number v-model="tmplForm.grid.cols" :min="1" :max="24" size="small" @change="normalizeGrid" />
-                    <span class="tiny muted">数据行会按记录重复，单元格里写 <code class="mono">{{ fieldTokenHint }}</code> 取值</span>
-                  </div>
-
-                  <div class="row" style="gap: 10px; align-items: center; margin-bottom: 8px">
-                    <span class="tiny muted">列宽比例</span>
-                    <el-input
-                      v-model="widthsText"
-                      size="small"
-                      style="width: 240px"
-                      placeholder="例如 1,1,1,2,2,2,2,2,1,1,1,1"
-                      @change="onWidthsChange"
-                    />
-                    <span class="tiny muted">按列填写数字，越大越宽</span>
-                    <span class="tiny muted" style="margin-left: 6px">字号</span>
-                    <el-input-number
-                      v-model="tmplForm.grid.fontSize"
-                      size="small"
-                      :min="8"
-                      :max="20"
-                      :step="0.5"
-                      controls-position="right"
-                      style="width: 92px"
-                    />
-                  </div>
-
-                  <div v-if="focusedCell && curCell" class="cell-toolbar">
-                    <span class="tiny muted">第 {{ focusedCell.i + 1 }} 行 · 第 {{ focusedCell.ci + 1 }} 列</span>
-                    <el-button-group size="small">
-                      <el-button :type="curCell.align === 'left' ? 'primary' : ''" @click="setCell({ align: 'left' })">左</el-button>
-                      <el-button :type="!curCell.align || curCell.align === 'center' ? 'primary' : ''" @click="setCell({ align: 'center' })">中</el-button>
-                      <el-button :type="curCell.align === 'right' ? 'primary' : ''" @click="setCell({ align: 'right' })">右</el-button>
-                    </el-button-group>
-                    <el-button size="small" :type="curCell.bold ? 'primary' : ''" @click="toggleCell('bold')">加粗</el-button>
-                    <el-select v-model="fontSize" size="small" style="width: 86px" placeholder="字号" @change="setCell({ size: fontSize })">
-                      <el-option label="默认" :value="null" />
-                      <el-option label="13 px" :value="13" />
-                      <el-option label="16 px" :value="16" />
-                      <el-option label="18 px" :value="18" />
-                      <el-option label="22 px" :value="22" />
-                    </el-select>
-                    <el-color-picker v-model="bgColor" size="small" title="底色" @change="setCell({ bg: bgColor })" />
-                    <el-button size="small" @click="mergeRight">合并右格</el-button>
-                    <el-button size="small" @click="splitCell">拆分</el-button>
-                    <el-button size="small" text @click="clearCellStyle">清除样式</el-button>
-                  </div>
-
-                  <div class="grid-rows">
-                    <div v-for="(r, i) in tmplForm.grid.rows" :key="i" class="grid-row">
-                      <el-select v-model="r.type" size="small" style="width: 96px" @change="onGridRowType(r)">
-                        <el-option label="标题行" value="title" />
-                        <el-option label="表头行" value="header" />
-                        <el-option label="数据行" value="data" />
-                        <el-option label="页脚行" value="footer" />
-                      </el-select>
-
-                      <el-input
-                        v-if="r.type === 'title' || r.type === 'footer'"
-                        v-model="r.cells[0].text"
-                        size="small"
-                        class="grow"
-                        :placeholder="r.type === 'title' ? '大标题，例如 供货合同' : '页脚，例如 打印人：{{created_by}}'"
-                        @focus="focusCell(i, 0)"
-                      />
-                      <template v-else>
-                        <el-input
-                          v-for="(cell, ci) in r.cells"
-                          :key="ci"
-                          v-model="cell.text"
-                          size="small"
-                          class="grow"
-                          :placeholder="r.type === 'header' ? '表头文字' : '{{字段}}'"
-                          @focus="focusCell(i, ci)"
-                        />
-                      </template>
-
-                      <el-input-number
-                        v-model="r.height"
-                        size="small"
-                        :min="0"
-                        :max="800"
-                        :step="10"
-                        controls-position="right"
-                        placeholder="行高"
-                        style="width: 82px"
-                        title="行高（px），留空自动"
-                      />
-                      <div class="grid-ops">
-                        <el-button link :disabled="i === 0" @click="moveGridRow(i, -1)"><el-icon><Top /></el-icon></el-button>
-                        <el-button link :disabled="i === tmplForm.grid.rows.length - 1" @click="moveGridRow(i, 1)">
-                          <el-icon><Bottom /></el-icon>
-                        </el-button>
-                        <el-button link type="danger" @click="tmplForm.grid.rows.splice(i, 1)"><el-icon><Delete /></el-icon></el-button>
-                      </div>
-                    </div>
-                    <div v-if="!tmplForm.grid.rows.length" class="tiny muted">还没有行，先加「表头行」和「数据行」，或点「按字段自动填充」</div>
-                  </div>
-
-                  <div class="row" style="gap: 8px; margin-top: 10px; flex-wrap: wrap">
-                    <el-button size="small" @click="addGridRow('header')">+ 表头行</el-button>
-                    <el-button size="small" type="primary" plain @click="addGridRow('data')">+ 数据行</el-button>
-                    <el-button size="small" @click="addGridRow('title')">+ 标题行</el-button>
-                    <el-button size="small" @click="addGridRow('footer')">+ 页脚行</el-button>
-                    <el-button size="small" text @click="fillGridAuto">按字段自动填充</el-button>
-                  </div>
-                </div>
-
-                <div class="grid-side">
-                  <div class="side-title">
-                    字段列表 <span class="tiny muted">点击插入</span>
-                  </div>
-                  <el-collapse v-model="openGroups">
-                    <el-collapse-item title="基础字段" name="__base">
-                      <div
-                        v-for="f in gridBaseFields"
-                        :key="f.name"
-                        class="field-chip"
-                        @click="insertToken(f.name)"
-                      >
-                        <span>{{ f.title }}</span>
-                        <span class="mono">{{ f.name }}</span>
-                      </div>
-                      <div v-if="!gridBaseFields.length" class="tiny muted">请先选择数据表</div>
-                    </el-collapse-item>
-                    <el-collapse-item
-                      v-for="rf in gridRelationFields"
-                      :key="rf.name"
-                      :title="`关联：${rf.title}`"
-                      :name="rf.name"
-                    >
-                      <div class="field-chip" @click="insertToken(rf.name)">
-                        <span>对端名称</span><span class="mono">{{ rf.name }}</span>
-                      </div>
-                      <div
-                        v-for="cf in gridChildFields[rf.name] || []"
-                        :key="cf.name"
-                        class="field-chip"
-                        @click="insertToken(`${rf.name}.${cf.name}`)"
-                      >
-                        <span>{{ cf.title }}</span>
-                        <span class="mono">{{ rf.name }}.{{ cf.name }}</span>
-                      </div>
-                    </el-collapse-item>
-                  </el-collapse>
-                  <el-button size="small" style="width: 100%; margin-top: 12px" @click="previewTemplate">
-                    <el-icon style="margin-right: 4px"><View /></el-icon>预览效果
-                  </el-button>
-                </div>
-              </div>
-                      </div>
+            <div class="row" style="justify-content: space-between; margin-bottom: 6px">
+              <div class="panel-label">格子版式（已弃用）</div>
+              <el-tag size="small" type="warning" effect="plain">已弃用</el-tag>
+            </div>
+            <div class="oo-hint">
+              这个老模板还能照旧导出（Excel / PDF），但逐格编辑器不再维护：想改排版，点下面按钮按现有排版生成一份 Excel，再在 OnlyOffice 里改。
+            </div>
+            <div class="row" style="gap: 8px; margin-top: 12px; flex-wrap: wrap">
+              <el-button v-if="editingTemplate" type="primary" size="small" @click="migrateToExcel">
+                转成 Excel 版式
+              </el-button>
+              <el-button v-if="editingTemplate" size="small" @click="previewSavedTemplate(editingTemplate)">预览现有排版</el-button>
+            </div>
+          </div>
 
           <template #footer>
             <el-button @click="tmplDlg = false">取消</el-button>
@@ -419,6 +394,14 @@
             <el-button @click="previewDlg = false">关闭</el-button>
           </template>
         </el-dialog>
+
+        <!-- 设计器抽成了公共组件，页面设计器里也用同一个 -->
+        <OoTemplateDesigner
+          v-model="designDlg"
+          :template="designRow"
+          @saved="loadTemplates"
+          @reopen="(row) => reopenDesigner(row)"
+        />
       </el-tab-pane>
 
       <!-- 数据源 -->
@@ -545,6 +528,30 @@
               <input ref="fileInput" type="file" accept="application/json,.json" style="display: none" @change="onImportFile" />
               <el-button type="danger" plain @click="fileInput?.click()">选择备份文件并导入</el-button>
               <div v-if="importResult" class="tiny" style="margin-top: 10px; color: #67c23a">{{ importResult }}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top: 14px">
+          <div class="card-head">
+            <div class="card-title">
+              <el-icon><Files /></el-icon>附件与图片存储
+              <span class="card-sub">图片、附件都存在数据库里，备份和恢复一个文件搞定</span>
+            </div>
+            <div class="row" style="gap: 8px">
+              <el-button size="small" :loading="fileBusy" @click="loadFileStats">刷新</el-button>
+              <el-button size="small" type="primary" plain :loading="fileBusy" @click="cleanOrphanFiles">清理孤儿文件</el-button>
+              <el-button v-if="fileStats.legacy" size="small" :loading="fileBusy" @click="migrateLegacyFiles">
+                迁入历史文件（{{ fileStats.legacy }}）
+              </el-button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="tiny" style="color: var(--text-2); line-height: 1.9">
+              库内文件 <strong>{{ fileStats.count }}</strong> 个，占用
+              <strong>{{ sizeText(fileStats.bytes) }}</strong>。
+              删除记录、从字段里移除图片、删字段或删数据表时，对应的文件会一起删掉；
+              「清理孤儿文件」会清掉上传了却从没被引用的文件。
             </div>
           </div>
         </div>
@@ -748,6 +755,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import api from '../api.js'
 import FileUploader from '../components/FileUploader.vue'
 import ExpiryPicker from '../components/ExpiryPicker.vue'
+import OoTemplateDesigner from '../components/OoTemplateDesigner.vue'
 import { applyTheme } from '../theme.js'
 
 const tab = ref('theme')
@@ -860,12 +868,379 @@ const tmplForm = reactive({
   footer: '',
   fileName: '',
   layout: 'table',
+  onePerSheet: false,
   columns: [],
   grid: blankGrid()
 })
 
+/* ---------------- 附件存储 ---------------- */
+const fileStats = reactive({ count: 0, bytes: 0, legacy: 0, legacyBytes: 0 })
+const fileBusy = ref(false)
+const sizeText = (n) => {
+  const v = Number(n) || 0
+  if (v < 1024) return `${v}B`
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(0)}KB`
+  if (v < 1024 * 1024 * 1024) return `${(v / 1024 / 1024).toFixed(1)}MB`
+  return `${(v / 1024 / 1024 / 1024).toFixed(2)}GB`
+}
+
+async function loadFileStats() {
+  try {
+    Object.assign(fileStats, await api.filesStats())
+  } catch {
+    /* 非管理员忽略 */
+  }
+}
+
+async function cleanOrphanFiles() {
+  fileBusy.value = true
+  try {
+    const res = await api.purgeFiles()
+    ElMessage.success(res.message || '已清理')
+    await loadFileStats()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    fileBusy.value = false
+  }
+}
+
+async function migrateLegacyFiles() {
+  fileBusy.value = true
+  try {
+    const res = await api.migrateLegacyFiles()
+    ElMessage.success(res.message || '已迁移')
+    await loadFileStats()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    fileBusy.value = false
+  }
+}
+
+/* ---------------- OnlyOffice ---------------- */
+const ooInfo = reactive({
+  configured: false,
+  reachable: false,
+  version: '',
+  error: '',
+  hasSecret: false,
+  secretMask: '',
+  publicBaseDefault: ''
+})
+const ooForm = reactive({ url: 'http://127.0.0.1', publicBase: '', secret: '', enabled: true })
+const ooSaving = ref(false)
+const ooTesting = ref(false)
+const designDlg = ref(false)
+const ooWrap = ref(null)
+const designLoading = ref(false)
+const designOpening = ref(false)
+const designTitle = ref('')
+const designRow = ref(null)
+const xlsxInput = ref(null)
+const designXlsxInput = ref(null)
+const importingXlsx = ref(false)
+let designTplRow = null
+let skipDesignForceSave = false
+/* 设计器里的字段面板 + 预览 */
+const designFields = ref([])
+const fieldQuery = ref('')
+const previewOpen = ref(false)
+const previewBusy = ref(false)
+const previewSrc = ref('')
+const designFieldList = computed(() => {
+  const q = fieldQuery.value.trim().toLowerCase()
+  const list = designFields.value
+  if (!q) return list
+  return list.filter((f) => f.title.toLowerCase().includes(q) || f.name.toLowerCase().includes(q))
+})
+let designTplId = null
+let ooEditor = null
+let ooScriptPromise = null
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function loadOo() {
+  try {
+    const info = await api.ooSettings()
+    Object.assign(ooInfo, info)
+    ooForm.url = info.url || 'http://127.0.0.1'
+    ooForm.publicBase = info.publicBase || ''
+    ooForm.enabled = info.enabled !== false
+    ooForm.secret = ''
+    ooInfo.configured = !!info.url
+  } catch (e) {
+    /* 非管理员看不到，忽略 */
+  }
+}
+
+async function saveOo() {
+  ooSaving.value = true
+  try {
+    await api.saveOoSettings({
+      url: ooForm.url,
+      publicBase: ooForm.publicBase,
+      enabled: ooForm.enabled,
+      secret: ooForm.secret,
+      keepSecret: !ooForm.secret
+    })
+    ooForm.secret = ''
+    ooScriptPromise = null
+    delete window.DocsAPI
+    await loadOo()
+    ElMessage.success('OnlyOffice 配置已保存')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    ooSaving.value = false
+  }
+}
+
+async function testOo() {
+  ooTesting.value = true
+  try {
+    const res = await api.testOnlyOffice()
+    res.ok ? ElMessage.success(res.message) : ElMessage.warning(res.message)
+    await loadOo()
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    ooTesting.value = false
+  }
+}
+
+function loadOoScript(src) {
+  if (window.DocsAPI) return Promise.resolve()
+  if (ooScriptPromise) return ooScriptPromise
+  ooScriptPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script')
+    s.src = src
+    s.async = true
+    s.onload = () => resolve()
+    s.onerror = () => {
+      ooScriptPromise = null
+      reject(new Error('加载 OnlyOffice 脚本失败，检查「服务地址」是否浏览器可访问'))
+    }
+    document.head.appendChild(s)
+  })
+  return ooScriptPromise
+}
+
+async function openDesigner(row) {
+  if (!row?.id) return ElMessage.warning('请先保存模板')
+  designRow.value = row
+  designDlg.value = true
+}
+
+/** 导入后重新打开（换一份新文件） */
+async function reopenDesigner(row) {
+  designDlg.value = false
+  await new Promise((r) => setTimeout(r, 300))
+  designRow.value = row
+  designDlg.value = true
+}
+async function saveAndDesign() {
+  designOpening.value = true
+  try {
+    const id = await saveTemplate({ keepOpen: true })
+    if (!id) return
+    const row = templates.value.find((t) => t.id === id) || { id, name: tmplForm.name }
+    tmplDlg.value = false
+    await openDesigner(row)
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    designOpening.value = false
+  }
+}
+
+async function onDesignClosed() {
+  const id = designTplId
+  if (ooEditor) {
+    try {
+      ooEditor.destroyEditor()
+    } catch {
+      /* ignore */
+    }
+    ooEditor = null
+  }
+  if (ooWrap.value) ooWrap.value.innerHTML = ''
+  designTplId = null
+  if (!id) return
+  /* 刚导入了新 Excel：旧文档别再存回去，否则会把刚导入的文件覆盖掉 */
+  if (skipDesignForceSave) {
+    skipDesignForceSave = false
+    await loadTemplates()
+    return
+  }
+  const beforeAt = templates.value.find((t) => t.id === id)?.xlsx_at || ''
+  try {
+    await api.forceSaveTemplate(id)
+  } catch {
+    /* 文档可能已经关了 */
+  }
+  /* 等文档服务器回调把 .xlsx 存回来 */
+  for (let i = 0; i < 12; i += 1) {
+    await sleep(600)
+    try {
+      const list = await api.templates()
+      const now = list.find((t) => t.id === id)
+      if (now && now.xlsx_at && now.xlsx_at !== beforeAt) break
+    } catch {
+      break
+    }
+  }
+  await loadTemplates()
+}
+
+function previewOo(row) {
+  if (!row?.id) return
+  window.open(api.templatePdfUrl(row.id, { limit: 5 }), '_blank')
+}
+
+/* ---------------- 设计器内的字段插入 & 预览 ---------------- */
+
+/** 往编辑器当前选中的格子写占位符；拿不到连接器就退回复制 */
+async function insertRaw(text) {
+  let inserted = false
+  try {
+    const conn = ooEditor?.createConnector?.()
+    if (conn?.callCommand) {
+      const fn = new Function(`Api.GetActiveSheet().GetSelection().SetValue(${JSON.stringify(text)});`)
+      conn.callCommand(fn)
+      inserted = true
+    }
+  } catch {
+    inserted = false
+  }
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    /* 浏览器不给剪贴板就算了 */
+  }
+  ElMessage.success(inserted ? `已写入 ${text}` : `已复制 ${text}，在格子里 Ctrl+V 粘贴`)
+}
+
+const insertField = (name) => insertRaw(`{{${name}}}`)
+
+/** 先让文档服务器存一次，再用最新模板出 PDF */
+async function refreshPreview() {
+  if (!designTplId) return
+  previewBusy.value = true
+  try {
+    const before = (await api.templates()).find((t) => t.id === designTplId)
+    await api.forceSaveTemplate(designTplId).catch(() => null)
+    let rev = Number(before?.xlsx_rev || 0)
+    for (let i = 0; i < 12; i += 1) {
+      await sleep(500)
+      const now = (await api.templates()).find((t) => t.id === designTplId)
+      if (Number(now?.xlsx_rev || 0) > rev) break
+    }
+    previewSrc.value = `${api.templatePdfUrl(designTplId, { limit: 1 })}&_t=${Date.now()}`
+    previewOpen.value = true
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    previewBusy.value = false
+  }
+}
+
+function openPreviewTab() {
+  if (!designTplId) return
+  window.open(api.templatePdfUrl(designTplId, { limit: 5 }), '_blank')
+}
+
+function downloadTplExcel(row) {
+  if (!row?.id) return
+  window.open(api.templateFileUrl(row.id), '_blank')
+}
+
+/* ---------------- 设计器里直接导入自己的 Excel ---------------- */
+function pickDesignXlsx() {
+  if (!designTplId) return
+  designXlsxInput.value?.click()
+}
+
+async function onDesignXlsxPicked(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file || !designTplId) return
+  if (!/\.xlsx$/i.test(file.name)) return ElMessage.warning('请选择 .xlsx 文件（.xls 请先另存为 .xlsx）')
+  if (file.size > 30 * 1024 * 1024) return ElMessage.warning('模板文件不要超过 30MB')
+  const id = designTplId
+  importingXlsx.value = true
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const r = new FileReader()
+      r.onload = () => resolve(r.result)
+      r.onerror = reject
+      r.readAsDataURL(file)
+    })
+    await api.importTemplateXlsx(id, { data: dataUrl, filename: file.name })
+    skipDesignForceSave = true
+    designDlg.value = false
+    await loadTemplates()
+    ElMessage.success(`已导入「${file.name}」，正在重新打开…`)
+    await sleep(900)
+    const fresh = templates.value.find((t) => t.id === id)
+    if (fresh) await openDesigner(fresh)
+  } catch (err) {
+    ElMessage.error(err.message)
+  } finally {
+    importingXlsx.value = false
+  }
+}
+
+/** 导入用户自己做好的 .xlsx 当版式 */
+function pickXlsx() {
+  if (!editingTemplate.value) return ElMessage.warning('请先保存模板')
+  xlsxInput.value?.click()
+}
+
+async function onXlsxPicked(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  if (!/\.xlsx$/i.test(file.name)) return ElMessage.warning('请选择 .xlsx 文件（.xls 请先另存为 .xlsx）')
+  if (file.size > 30 * 1024 * 1024) return ElMessage.warning('模板文件不要超过 30MB')
+  importingXlsx.value = true
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const r = new FileReader()
+      r.onload = () => resolve(r.result)
+      r.onerror = reject
+      r.readAsDataURL(file)
+    })
+    const res = await api.importTemplateXlsx(editingTemplate.value.id, { data: dataUrl, filename: file.name })
+    tmplForm.layout = 'onlyoffice'
+    await loadTemplates()
+    const fresh = templates.value.find((t) => t.id === editingTemplate.value.id)
+    if (fresh) editingTemplate.value = fresh
+    ElMessage.success(`已导入「${file.name}」${res.sheets?.length > 1 ? `（共 ${res.sheets.length} 个工作表）` : ''}`)
+  } catch (err) {
+    ElMessage.error(err.message)
+  } finally {
+    importingXlsx.value = false
+  }
+}
+
+async function copyToken(name) {  const text = `{{${name}}}`
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success(`已复制 ${text}`)
+  } catch {
+    ElMessage.info(`手动输入：${text}`)
+  }
+}
+
 /* 版式编辑器 */
 const fieldTokenHint = '{{字段}}'
+const B = '{'
+const E = '}'
+const fieldTag = (n) => `${B}${B}${n}${E}${E}`
+const tagToday = `${B}${B}today${E}${E}`
+const tagToday7 = `${B}${B}today-7d${E}${E}`
+const tagRelation = `${B}${B}customer_id.name${E}${E}`
 const widthsText = ref('')
 const bgColor = ref('')
 const fontSize = ref(null)
@@ -1029,9 +1404,11 @@ function buildTemplateConfig() {
     subtitle: tmplForm.subtitle,
     footer: tmplForm.footer,
     fileName: tmplForm.fileName,
+    onePerSheet: !!tmplForm.onePerSheet,
     columns: tmplForm.columns.filter((c) => c.checked).map((c) => ({ field: c.field, title: c.header || c.title }))
   }
-  if (tmplForm.layout === 'grid') {
+  /* 格子数据保留着：切到 Excel 版式时还能拿它生成初始 .xlsx */
+  if (tmplForm.layout === 'grid' || tmplForm.grid.rows.length) {
     base.grid = {
       cols: tmplForm.grid.cols,
       fontSize: tmplForm.grid.fontSize || null,
@@ -1092,7 +1469,8 @@ async function openTemplate(row) {
     subtitle: '',
     footer: '',
     fileName: '',
-    layout: 'table',
+    layout: 'onlyoffice',
+    onePerSheet: false,
     columns: [],
     grid: blankGrid()
   })
@@ -1110,7 +1488,8 @@ async function openTemplate(row) {
       subtitle: row.config.subtitle || '',
       footer: row.config.footer || '',
       fileName: row.config.fileName || '',
-      layout: row.config.layout === 'grid' ? 'grid' : 'table',
+      layout: ['grid', 'onlyoffice'].includes(row.config.layout) ? row.config.layout : 'table',
+      onePerSheet: !!row.config.onePerSheet,
       grid: row.config.grid?.rows?.length
         ? {
             cols: row.config.grid.cols || 4,
@@ -1164,25 +1543,63 @@ function moveTmplCol(i, dir) {
   ;[arr[i], arr[j]] = [arr[j], arr[i]]
 }
 
-async function saveTemplate() {
-  if (!tmplForm.name || !tmplForm.collection_name) return ElMessage.warning('请填写模板名称并选择数据表')
+async function saveTemplate(opts = {}) {
+  if (!tmplForm.name || !tmplForm.collection_name) {
+    ElMessage.warning('请填写模板名称并选择数据表')
+    return null
+  }
   if (tmplForm.layout === 'grid' && !tmplForm.grid.rows.some((r) => r.type === 'data')) {
-    return ElMessage.warning('版式模板至少要有一行「数据行」，否则导出只有表头')
+    ElMessage.warning('版式模板至少要有一行「数据行」，否则导出只有表头')
+    return null
   }
   const config = buildTemplateConfig()
   try {
-    if (editingTemplate.value) await api.updateTemplate(editingTemplate.value.id, { name: tmplForm.name, collection_name: tmplForm.collection_name, config })
-    else await api.createTemplate({ name: tmplForm.name, collection_name: tmplForm.collection_name, config })
+    let id = editingTemplate.value?.id
+    if (id) {
+      await api.updateTemplate(id, { name: tmplForm.name, collection_name: tmplForm.collection_name, config })
+    } else {
+      const res = await api.createTemplate({ name: tmplForm.name, collection_name: tmplForm.collection_name, config })
+      id = res.id
+    }
     ElMessage.success('模板已保存')
-    tmplDlg.value = false
     await loadTemplates()
+    const saved = templates.value.find((t) => t.id === id) || null
+    if (saved) editingTemplate.value = saved
+    if (!opts.keepOpen) tmplDlg.value = false
+    return id
+  } catch (e) {
+    ElMessage.error(e.message)
+    return null
+  }
+}
+
+/** 列表里一键把老格子模板转成 Excel 版式 */
+async function convertRowToExcel(row) {
+  try {
+    const res = await api.convertTemplateToExcel(row.id)
+    await loadTemplates()
+    ElMessage.success(`已转成 Excel 版式（rev ${res.rev}），点「设计」继续改`)
   } catch (e) {
     ElMessage.error(e.message)
   }
 }
 
-async function removeTemplate(row) {
+/** 老格子版式一键转成 Excel：先按当前格子生成 .xlsx，再切到 Excel 版式 */
+async function migrateToExcel() {
+  if (!editingTemplate.value) return ElMessage.warning('请先保存模板')
   try {
+    await api.convertTemplateToExcel(editingTemplate.value.id)
+    tmplForm.layout = 'onlyoffice'
+    await loadTemplates()
+    const fresh = templates.value.find((t) => t.id === editingTemplate.value.id)
+    if (fresh) editingTemplate.value = fresh
+    ElMessage.success('已生成 Excel 版式，接着点「保存并设计」就能继续排版')
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+async function removeTemplate(row) {  try {
     await ElMessageBox.confirm(`删除导出模板「${row.name}」？`, '删除', { type: 'warning' })
     await api.deleteTemplate(row.id)
     await loadTemplates()
@@ -1423,6 +1840,8 @@ onMounted(async () => {
   info.value = sys
   changelog.value = log.content
   await loadServer()
+  await loadOo()
+  await loadFileStats()
 })
 </script>
 
@@ -1432,6 +1851,59 @@ onMounted(async () => {
 .info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 13px; }
 .info-row span:first-child { color: var(--text-3); }
 .tmpl-col { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); }
+/* Excel 版式面板 */
+.oo-panel {
+  display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px;
+  padding: 16px 18px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel-2);
+}
+.oo-hint { font-size: 12px; line-height: 1.95; color: var(--text-3); }
+.oo-hint code { font-size: 11.5px; color: var(--text-2); background: var(--panel); padding: 1px 4px; border-radius: 4px; }
+.oo-panel-side { border-left: 1px dashed var(--line); padding-left: 18px; }
+.oo-token-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 168px; overflow: auto; margin-top: 8px; }
+.oo-token {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 20px;
+  border: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--text-2); cursor: pointer;
+}
+.oo-token .mono { font-size: 10.5px; color: var(--text-3); }
+.oo-token:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.oo-token:hover .mono { color: var(--primary); }
+.oo-host-wrap { position: relative; flex: 1 1 auto; min-width: 0; height: 100%; }
+.oo-host { width: 100%; height: 100%; }
+.oo-host iframe { width: 100% !important; height: 100% !important; border: 0; }
+/* 设计器：左字段 / 中编辑器 / 右预览 */
+.oo-design { display: flex; gap: 12px; height: calc(100vh - 172px); }
+.oo-fields {
+  flex: 0 0 232px; width: 232px; display: flex; flex-direction: column; gap: 8px;
+  padding-right: 12px; border-right: 1px dashed var(--line); min-height: 0;
+}
+.oo-fields-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; font-weight: 600; }
+.oo-field-list { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.oo-field {
+  display: flex; justify-content: space-between; gap: 8px; padding: 5px 8px;
+  border-radius: 7px; cursor: pointer; font-size: 12px; color: var(--text-2);
+}
+.oo-field:hover { background: var(--primary-soft); color: var(--primary); }
+.oo-field-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oo-field-tag { font-size: 10.5px; color: var(--text-3); flex: 0 0 auto; }
+.oo-field:hover .oo-field-tag { color: var(--primary); }
+.oo-fields-foot { border-top: 1px dashed var(--line); padding-top: 8px; }
+.oo-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.oo-chip {
+  font-size: 11px; padding: 2px 8px; border-radius: 14px; cursor: pointer;
+  border: 1px solid var(--line); color: var(--text-2); background: var(--panel);
+  font-family: var(--mono);
+}
+.oo-chip:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.oo-preview {
+  flex: 0 0 40%; width: 40%; display: flex; flex-direction: column; gap: 8px;
+  padding-left: 12px; border-left: 1px dashed var(--line); min-height: 0;
+}
+.oo-preview-frame { flex: 1; width: 100%; border: 1px solid var(--line); border-radius: 10px; background: #fff; min-height: 0; }
+.oo-loading {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  z-index: 5; font-size: 13px; color: var(--text-3); background: var(--panel);
+}
 .update-box { margin-top: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
 .commit-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .cell-toolbar {

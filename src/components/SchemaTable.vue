@@ -23,7 +23,8 @@
           v-for="a in toolbarActions"
           :key="a.key"
           :type="btnType(a)"
-          :plain="a.style && a.style !== 'primary'"
+          :plain="!a.color && a.style && a.style !== 'primary'"
+          :style="btnStyle(a)"
           @click="handleAction(a)"
         >
           <el-icon v-if="a.icon" style="margin-right: 4px"><component :is="a.icon" /></el-icon>
@@ -50,11 +51,12 @@
         <el-table-column v-if="cfg.showIndex" type="index" label="#" width="52" align="center" />
 
         <el-table-column
-          v-for="f in columns"
+          v-for="(f, fi) in columns"
           :key="f.name"
           :prop="f.name"
           :label="f.title"
-          :width="widthOf(f)"
+          :width="fi === columns.length - 1 ? undefined : widthOf(f)"
+          :min-width="fi === columns.length - 1 ? widthOf(f) : undefined"
           :align="isNumeric(f) ? 'right' : 'left'"
           :sortable="sortable(f)"
         >
@@ -149,6 +151,7 @@
               link
               :type="btnType(a)"
               size="small"
+              :style="btnStyle(a)"
               @click="handleAction(a, row)"
             >
               {{ a.title }}
@@ -193,35 +196,81 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="exportDlg" title="选择导出模板" width="560px">
-      <div class="export-option">
-        <div>
-          <div style="font-weight: 550">默认导出</div>
-          <div class="tiny muted">当前列表全部字段，含 ID 与创建时间</div>
-        </div>
-        <div class="row" style="gap: 6px">
-          <el-button size="small" @click="doExport(null, 'csv')">CSV</el-button>
-          <el-button size="small" type="primary" plain @click="doExport(null, 'xlsx')">Excel</el-button>
-        </div>
+    <el-dialog v-model="exportDlg" title="导出 / 打印" width="640px">
+      <div class="tiny" style="margin-bottom: 10px; color: var(--text-3)">
+        <template v-if="shareToken">分享页只能查看与导出全部数据。</template>
+        <template v-else-if="selection.length">
+          已勾选 <b style="color: var(--primary)">{{ selection.length }}</b> 条，本次只处理这些记录；
+          取消勾选就是按当前筛选导出全部 {{ total }} 条。
+        </template>
+        <template v-else>没有勾选记录，按当前筛选处理全部 {{ total }} 条。勾选后可只导出/打印选中项。</template>
       </div>
-      <div v-for="t in exportTemplates" :key="t.id" class="export-option">
-        <div>
-          <div style="font-weight: 550">{{ t.name }}</div>
-          <div class="tiny muted">
-            <template v-if="t.config.layout === 'grid'">版式模板 · {{ t.config.grid?.cols || 0 }} 列 · 可打印</template>
-            <template v-else>{{ (t.config.columns || []).length }} 列{{ t.config.title ? ` · 标题「${t.config.title}」` : '' }}</template>
+
+      <div class="row" style="gap: 8px; margin-bottom: 8px; flex-wrap: wrap">
+        <el-button size="small" type="primary" @click="exportAll('xlsx')">全部导出（Excel）</el-button>
+        <el-button size="small" type="primary" plain @click="printAll">全部打印（PDF）</el-button>
+        <span v-if="selection.length" class="tiny muted" style="align-self: center">
+          用这两个按钮会忽略勾选，导出/打印全部 {{ total }} 条
+        </span>
+      </div>
+
+      <el-tabs v-model="exportTab">
+        <el-tab-pane label="导出文件" name="export">
+          <div class="export-option">
+            <div>
+              <div style="font-weight: 550">默认导出</div>
+              <div class="tiny muted">当前列表全部字段，含 ID 与创建时间</div>
+            </div>
+            <div class="row" style="gap: 6px">
+              <el-button size="small" @click="doExport(null, 'csv')">CSV</el-button>
+              <el-button size="small" type="primary" plain @click="doExport(null, 'xlsx')">Excel</el-button>
+            </div>
           </div>
-        </div>
-        <div class="row" style="gap: 6px">
-          <template v-if="t.config.layout === 'grid'">
-            <el-button size="small" type="primary" plain @click="doExport(t, 'html')">打印 / PDF</el-button>
-          </template>
-          <template v-else>
-            <el-button size="small" @click="doExport(t, 'csv')">CSV</el-button>
-            <el-button size="small" type="primary" plain @click="doExport(t, 'xlsx')">Excel</el-button>
-          </template>
-        </div>
-      </div>
+          <div v-for="t in exportTemplates" :key="t.id" class="export-option">
+            <div>
+              <div style="font-weight: 550">{{ t.name }}</div>
+              <div class="tiny muted">
+                <template v-if="t.config.layout === 'onlyoffice'">
+                  Excel 版式{{ t.xlsx_key ? '' : ' · 还没设计' }}
+                </template>
+                <template v-else-if="t.config.layout === 'grid'">格子版式（已弃用）</template>
+                <template v-else>{{ (t.config.columns || []).length }} 列{{ t.config.title ? ` · 标题「${t.config.title}」` : '' }}</template>
+              </div>
+            </div>
+            <div class="row" style="gap: 6px">
+              <template v-if="t.config.layout === 'onlyoffice' || t.config.layout === 'grid'">
+                <el-button size="small" type="primary" plain @click="doExport(t, 'xlsx')">Excel</el-button>
+              </template>
+              <template v-else>
+                <el-button size="small" @click="doExport(t, 'csv')">CSV</el-button>
+                <el-button size="small" type="primary" plain @click="doExport(t, 'xlsx')">Excel</el-button>
+              </template>
+            </div>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane label="打印 / PDF" name="print">
+          <div v-if="!printTemplates.length" class="tiny muted" style="padding: 12px 0">
+            还没有可打印的版式模板。到「系统设置 → 导出模板」新建一个「Excel 版式」，排好版后就能打印。
+          </div>
+          <div v-for="t in printTemplates" :key="t.id" class="export-option">
+            <div>
+              <div style="font-weight: 550">{{ t.name }}</div>
+              <div class="tiny muted">
+                <template v-if="t.config.layout === 'onlyoffice'">
+                  {{ t.xlsx_key ? 'Excel 版式 · 按设计稿打印' : 'Excel 版式 · 还没设计，先去排个版' }}
+                </template>
+                <template v-else>格子版式（已弃用）</template>
+              </div>
+            </div>
+            <div class="row" style="gap: 6px">
+              <el-button size="small" type="primary" plain :disabled="t.config.layout === 'onlyoffice' && !t.xlsx_key" @click="doPrint(t)">
+                打印预览
+              </el-button>
+            </div>
+          </div>
+        </el-tab-pane>
+      </el-tabs>
     </el-dialog>
   </div>
 </template>
@@ -260,6 +309,10 @@ const loading = ref(false)
 const relationLabels = ref({})
 const exportTemplates = ref([])
 const exportDlg = ref(false)
+const exportTab = ref('export')
+const printTemplates = computed(() =>
+  exportTemplates.value.filter((t) => ['onlyoffice', 'grid'].includes(t.config?.layout))
+)
 
 const dlgVisible = ref(false)
 const dlgMode = ref('create')
@@ -289,15 +342,16 @@ const formFields = computed(() => {
   return fields.value
 })
 
-const ALL_ACTIONS = (props.config?.actions || []).filter(Boolean)
+/* 必须做成 computed：动作会被设计器随时改（拖拽排序/增删），一次性取值会导致画布不刷新 */
+const allActions = computed(() => (props.config?.actions || []).filter(Boolean))
 const WRITE_TYPES = new Set(['create', 'edit', 'delete', 'bulkDelete', 'script', 'request'])
 
 const toolbarActions = computed(() =>
-  ALL_ACTIONS.filter((a) => (a.scope || 'toolbar') === 'toolbar').filter(
-    (a) => !readOnly.value || !WRITE_TYPES.has(a.type)
-  )
+  allActions.value
+    .filter((a) => (a.scope || 'toolbar') === 'toolbar')
+    .filter((a) => !readOnly.value || !WRITE_TYPES.has(a.type))
 )
-const rowActions = computed(() => (readOnly.value ? [] : ALL_ACTIONS.filter((a) => a.scope === 'row')))
+const rowActions = computed(() => (readOnly.value ? [] : allActions.value.filter((a) => a.scope === 'row')))
 
 const isNumeric = (f) => ['number', 'integer', 'money', 'percent'].includes(f.type)
 const sortable = (f) => !['json', 'multiselect', 'text', 'file', 'image'].includes(f.type)
@@ -360,7 +414,28 @@ const widthOf = (f) => {
   return map[f.type] || 140
 }
 
-const btnType = (a) => (['primary', 'success', 'warning', 'danger', 'info'].includes(a.style) ? a.style : 'default')
+const btnType = (a) => {
+  if (a?.color) return 'primary'
+  return ['primary', 'success', 'warning', 'danger', 'info'].includes(a.style) ? a.style : 'default'
+}
+/* 自定义按钮颜色：直接把按钮做成这个颜色的实心块 */
+const btnStyle = (a) => {
+  if (!a?.color) return {}
+  return {
+    '--el-button-bg-color': a.color,
+    '--el-button-border-color': a.color,
+    '--el-button-hover-bg-color': a.color,
+    '--el-button-hover-border-color': a.color,
+    '--el-button-active-bg-color': a.color,
+    '--el-button-active-border-color': a.color,
+    '--el-button-text-color': '#fff',
+    '--el-button-hover-text-color': '#fff',
+    '--el-button-active-text-color': '#fff',
+    backgroundColor: a.color,
+    borderColor: a.color,
+    color: '#fff'
+  }
+}
 const tagStyle = (color) => (color ? { background: `${color}14`, borderColor: `${color}33`, color } : {})
 const isEmpty = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)
 
@@ -528,18 +603,47 @@ async function save() {
   }
 }
 
-function openExport() {
-  const list = exportTemplates.value.filter((t) => t.collection_name === props.name)
-  if (!list.length) return doExport(null)
-  exportTemplates.value = list
+function openExport(tab = 'export') {
+  const all = exportTemplates.value.filter((t) => t.collection_name === props.name)
+  exportTab.value = tab
+  /* 区块里指定了默认模板：只指定一个就直接执行，指定多个就只在这些里选 */
+  const prefKey = tab === 'print' ? 'printTemplates' : 'exportTemplates'
+  const wanted = (props.config?.[prefKey] || []).map((x) => Number(x)).filter((x) => x > 0)
+  const picked = wanted.length ? all.filter((t) => wanted.includes(Number(t.id))) : []
+  if (picked.length === 1) {
+    const t = picked[0]
+    return tab === 'print' ? doPrint(t) : doExport(t, t.config?.layout ? 'xlsx' : 'csv')
+  }
+  if (!all.length && tab === 'export') return doExport(null)
+  exportTemplates.value = picked.length > 1 ? picked : all
   exportDlg.value = true
 }
 
-function doExport(template, format = 'csv') {
+function doPrint(template, opts = {}) {
   exportDlg.value = false
   const params = { q: q.value, filter: props.config?.filter, sort: sort.value, order: order.value }
   if (template) params.templateId = template.id
-  if (format === 'xlsx') params.format = 'xlsx'
+  params.format = 'pdf'
+  params.inline = 1
+  const ids = opts.all ? [] : opts.ids || selection.value.map((r) => r.id)
+  if (ids.length && !props.shareToken) params.ids = ids.join(',')
+  window.open(
+    props.shareToken
+      ? api.shareExportUrl(props.shareToken, props.name, params)
+      : api.exportUrl(props.name, params)
+  )
+}
+
+function doExport(template, format = 'csv', opts = {}) {
+  exportDlg.value = false
+  const params = { q: q.value, filter: props.config?.filter, sort: sort.value, order: order.value }
+  if (template) params.templateId = template.id
+  if (format === 'xlsx' || format === 'pdf') params.format = format
+  /* 勾选了就只导这几条；「全部导出」时不带 ids */
+  const ids = opts.all ? [] : opts.ids || selection.value.map((r) => r.id)
+  if (ids.length && !props.shareToken) params.ids = ids.join(',')
+  // PDF 直接在新窗口按版式打印/保存
+  if (format === 'pdf') params.inline = 1
   // 分享页没有登录态，走分享专用导出地址
   window.open(
     props.shareToken
@@ -548,12 +652,69 @@ function doExport(template, format = 'csv') {
   )
 }
 
+/** 表格有勾选列时，导出/打印必须先勾选；要全部用「全部导出 / 全部打印」 */
+function needSelection(verb) {
+  const hasCheckbox = cfg.value.selection && !readOnly.value && !props.shareToken
+  if (!hasCheckbox) return true
+  if (selection.value.length) return true
+  ElMessage.warning(`请先勾选要${verb}的记录；要处理全部请用「全部${verb}」`)
+  return false
+}
+
+/** 用哪份模板：默认模板优先，否则第一个版式模板 */
+function preferredTemplate(kind = 'export') {
+  const all = exportTemplates.value.filter((t) => t.collection_name === props.name)
+  const wanted = (props.config?.[kind === 'print' ? 'printTemplates' : 'exportTemplates'] || []).map(Number)
+  const picked = wanted.length ? all.filter((t) => wanted.includes(Number(t.id))) : []
+  if (picked.length) return picked[0]
+  return all.find((t) => ['onlyoffice', 'grid'].includes(t.config?.layout)) || null
+}
+
+/** 全部导出：忽略勾选 */
+function exportAll(format = 'xlsx') {
+  const t = preferredTemplate('export')
+  exportDlg.value = false
+  doExport(t, t ? format : format, { all: true })
+}
+
+/** 全部打印：忽略勾选 */
+function printAll() {
+  const t = preferredTemplate('print') || preferredTemplate('export')
+  exportDlg.value = false
+  if (!t) return ElMessage.warning('还没有可打印的版式模板，请先在「页面设计 → 导出模板」里排一份')
+  doPrint(t, { all: true })
+}
+
+/** 行内导出：只导这一条 */
+function exportRow(row, format = 'xlsx') {
+  const t = preferredTemplate('export')
+  doExport(t, t ? format : 'csv', { ids: [row.id] })
+}
+
+/** 行内打印：只打这一条 */
+function printRow(row) {
+  const t = preferredTemplate('print') || preferredTemplate('export')
+  if (!t) return ElMessage.warning('还没有可打印的版式模板')
+  doPrint(t, { ids: [row.id] })
+}
+
 async function handleAction(a, row) {
   try {
     if (a.type === 'create') return openCreate()
     if (a.type === 'edit') return openEdit(row)
     if (a.type === 'refresh') return load()
-    if (a.type === 'export') return openExport()
+    if (a.type === 'export') {
+      if (a.scope === 'row' && row) return exportRow(row, 'xlsx')
+      if (!needSelection('导出')) return
+      return openExport('export')
+    }
+    if (a.type === 'exportAll') return exportAll('xlsx')
+    if (a.type === 'printAll') return printAll()
+    if (a.type === 'print') {
+      if (a.scope === 'row' && row) return printRow(row)
+      if (!needSelection('打印')) return
+      return openExport('print')
+    }
     if (a.type === 'delete') {
       await ElMessageBox.confirm(a.confirm || '确定删除该记录？', '删除确认', { type: 'warning' })
       await api.deleteRecord(props.name, row.id, ctx('delete'))

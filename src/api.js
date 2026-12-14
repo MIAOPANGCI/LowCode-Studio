@@ -104,6 +104,25 @@ export const api = {
   deleteTemplate: (id) => request(`/api/templates/${id}`, { method: 'DELETE' }),
   previewTemplate: (body) => request('/api/templates/preview', { method: 'POST', body }),
   previewTemplateById: (id) => request(`/api/templates/${id}/preview`),
+  /* 模板 PDF / Excel（打印预览、导出用，走 query token 便于新窗口打开） */
+  templatePdfUrl: (id, params = {}) =>
+    `/api/templates/${id}/preview?${qs({ ...params, token: auth.token })}`,
+  templateFileUrl: (id) => `/api/templates/${id}/file?token=${auth.token}`,
+  convertTemplateToExcel: (id) => request(`/api/templates/${id}/convert-to-excel`, { method: 'POST' }),
+  importTemplateXlsx: (id, body) => request(`/api/templates/${id}/import-xlsx`, { method: 'POST', body }),
+  refitPrintArea: (id) => request(`/api/templates/${id}/refit-print-area`, { method: 'POST' }),
+
+  /* OnlyOffice 在线设计 */
+  ooSettings: () => request('/api/onlyoffice'),
+  saveOoSettings: (body) => request('/api/onlyoffice', { method: 'PUT', body }),
+  testOnlyOffice: () => request('/api/onlyoffice/test', { method: 'POST' }),
+  designTemplate: (id) => request(`/api/templates/${id}/design`),
+  forceSaveTemplate: (id) => request(`/api/templates/${id}/oo/forcesave`, { method: 'POST' }),
+
+  /* 附件占用 */
+  filesStats: () => request('/api/files/stats'),
+  purgeFiles: () => request('/api/files/purge', { method: 'POST' }),
+  migrateLegacyFiles: () => request('/api/files/migrate-legacy', { method: 'POST' }),
 
   /* 分享 */
   shares: () => request('/api/shares'),

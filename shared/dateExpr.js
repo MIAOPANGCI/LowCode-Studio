@@ -143,6 +143,30 @@ export function resolveDateExpr(expr, now = new Date()) {
       case 'year_end':
         d.setMonth(11, 31)
         return fmtDate(d)
+      case 'date':
+        return fmtDate(d)
+      case 'datetime':
+        return fmtDateTime(d)
+      case 'yyyy':
+        return String(d.getFullYear())
+      case 'MM':
+        return pad(d.getMonth() + 1)
+      case 'dd':
+        return pad(d.getDate())
+      case 'HH':
+        return pad(d.getHours())
+      case 'mm':
+        return pad(d.getMinutes())
+      case 'ss':
+        return pad(d.getSeconds())
+      case 'yyyy-MM':
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
+      case 'yyyy-MM-dd':
+        return fmtDate(d)
+      case 'yyyy-MM-dd HH:mm:ss':
+        return fmtDateTime(d)
+      case 'year_month':
+        return `${d.getFullYear()}年${pad(d.getMonth() + 1)}月`
       case 'workday':
         return fmtDate(nearestWorkday(d))
       case 'next_workday':

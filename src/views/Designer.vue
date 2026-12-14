@@ -20,6 +20,9 @@
           {{ dirty ? '保存中…' : '配置已自动保存' }}
         </span>
         <el-button size="small" @click="$router.push('/designer')">页面列表</el-button>
+        <el-button size="small" @click="openTplDlg">
+          <el-icon style="margin-right: 4px"><Printer /></el-icon>导出模板
+        </el-button>
         <el-button size="small" @click="shareDlg = true">
           <el-icon style="margin-right: 4px"><Share /></el-icon>分享
         </el-button>
@@ -349,7 +352,18 @@
                 </el-button>
               </div>
             </div>
-            <div v-for="(a, i) in selected.config.actions || []" :key="a.key" class="action-row">
+            <div
+              v-for="(a, i) in selected.config.actions || []"
+              :key="a.key"
+              class="action-row"
+              draggable="true"
+              :class="{ dragging: dragIndex === i }"
+              @dragstart="dragIndex = i"
+              @dragover.prevent
+              @dragend="dragIndex = null"
+              @drop.prevent="dropAction(i)"
+            >
+              <el-icon class="drag-handle" title="拖动排序"><Rank /></el-icon>
               <el-icon v-if="a.icon"><component :is="a.icon" /></el-icon>
               <el-icon v-else><Pointer /></el-icon>
               <div class="grow" style="min-width: 0">
@@ -362,6 +376,34 @@
               </el-button>
             </div>
             <div v-if="!(selected.config.actions || []).length" class="tiny muted">还没有操作按钮</div>
+
+            <el-divider style="margin: 12px 0" />
+            <div class="panel-label" style="margin-bottom: 8px">默认模板</div>
+            <el-form-item label="导出用" label-width="70px" style="margin-bottom: 8px">
+              <el-select
+                v-model="selected.config.exportTemplates"
+                multiple
+                collapse-tags
+                clearable
+                placeholder="不指定：点导出时列出全部"
+                style="width: 100%"
+              >
+                <el-option v-for="t in blockTemplates" :key="t.id" :label="t.name" :value="t.id" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="打印用" label-width="70px" style="margin-bottom: 4px">
+              <el-select
+                v-model="selected.config.printTemplates"
+                multiple
+                collapse-tags
+                clearable
+                placeholder="不指定：点打印时列出全部"
+                style="width: 100%"
+              >
+                <el-option v-for="t in blockTemplates" :key="t.id" :label="t.name" :value="t.id" />
+              </el-select>
+            </el-form-item>
+            <div class="tiny muted">只选一个时，点按钮直接执行；选多个则在弹窗里挑。</div>
           </div>
         </template>
 
@@ -393,6 +435,40 @@
 
     <ActionEditor v-model="actionDlg" :action="editingAction" @save="saveAction" />
     <ShareDialog v-model="shareDlg" :page="page" />
+
+    <!-- 导出模板：不用跳出去，在页面设计器里直接排 -->
+    <el-dialog v-model="tplDlg" title="本页的导出模板" width="640px">
+      <div class="tiny muted" style="margin-bottom: 10px">
+        数据表 <span class="mono">{{ tplCollection }}</span> 的模板。排好版后，运行时就能按版式导出 Excel 或打印 PDF。
+      </div>
+      <div v-if="!tplList.length" class="tiny muted" style="padding: 10px 0">
+        还没有模板，点下面「新建模板并设计」直接排一份。
+      </div>
+      <div v-for="t in tplList" :key="t.id" class="tpl-row">
+        <div>
+          <div style="font-weight: 550">{{ t.name }}</div>
+          <div class="tiny muted">
+            <template v-if="t.config.layout === 'onlyoffice'">
+              Excel 版式{{ t.xlsx_key ? ' · 已设计' : ' · 还没设计' }}
+            </template>
+            <template v-else-if="t.config.layout === 'grid'">格子版式（已弃用）</template>
+            <template v-else>表格 · {{ (t.config.columns || []).length }} 列</template>
+          </div>
+        </div>
+        <div class="row" style="gap: 6px">
+          <el-button size="small" type="primary" plain :disabled="t.config.layout === 'table'" @click="designTpl(t)">
+            {{ t.xlsx_key ? '继续设计' : '设计' }}
+          </el-button>
+          <el-button size="small" :disabled="t.config.layout === 'table'" @click="printTpl(t)">打印预览</el-button>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="tplDlg = false">关闭</el-button>
+        <el-button type="primary" :loading="creatingTpl" @click="newTplAndDesign">新建模板并设计</el-button>
+      </template>
+    </el-dialog>
+
+    <OoTemplateDesigner v-model="designDlg" :template="designRow" @saved="loadTplList" @reopen="(r) => reopenDesigner(r)" />
   </div>
 </template>
 
@@ -404,11 +480,77 @@ import api from '../api.js'
 import BlockRenderer from '../components/BlockRenderer.vue'
 import ActionEditor from '../components/ActionEditor.vue'
 import ShareDialog from '../components/ShareDialog.vue'
+import OoTemplateDesigner from '../components/OoTemplateDesigner.vue'
 import { TYPE_LABEL } from '../utils/format.js'
 
 const route = useRoute()
 const router = useRouter()
 const refreshNav = inject('refreshNav', () => {})
+
+/* ---------------------------- 导出模板（在设计器里直接排） ---------------------------- */
+const tplDlg = ref(false)
+const tplList = ref([])
+const designDlg = ref(false)
+const designRow = ref(null)
+const creatingTpl = ref(false)
+const tplCollection = computed(() => {
+  const b = (blocks.value || []).find((x) => ['table', 'form'].includes(x.type) && x.collection_name)
+  return b?.collection_name || collections.value[0]?.name || ''
+})
+
+async function loadTplList() {
+  const all = await api.templates()
+  tplList.value = all.filter((t) => t.collection_name === tplCollection.value)
+}
+
+async function openTplDlg() {
+  if (!tplCollection.value) return ElMessage.warning('这个页面还没有绑定数据表')
+  try {
+    await loadTplList()
+    tplDlg.value = true
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+
+function designTpl(row) {
+  designRow.value = row
+  designDlg.value = true
+}
+
+async function reopenDesigner(row) {
+  designDlg.value = false
+  await new Promise((r) => setTimeout(r, 300))
+  designRow.value = row
+  designDlg.value = true
+}
+
+async function newTplAndDesign() {
+  if (!tplCollection.value) return ElMessage.warning('这个页面还没有绑定数据表')
+  creatingTpl.value = true
+  try {
+    const meta = collections.value.find((c) => c.name === tplCollection.value)
+    const res = await api.createTemplate({
+      name: `${meta?.title || tplCollection.value} 打印模板`,
+      collection_name: tplCollection.value,
+      config: { layout: 'onlyoffice', columns: [], onePerSheet: false }
+    })
+    const list = await api.templates()
+    const row = list.find((t) => t.id === res.id)
+    tplList.value = list.filter((t) => t.collection_name === tplCollection.value)
+    tplDlg.value = false
+    if (row) designTpl(row)
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    creatingTpl.value = false
+  }
+}
+
+function printTpl(row) {
+  if (!row?.id) return
+  window.open(api.templatePdfUrl(row.id, { limit: 5 }), '_blank')
+}
 
 const page = ref(null)
 const blocks = ref([])
@@ -416,6 +558,10 @@ const collections = ref([])
 const selectedId = ref(null)
 const dirty = ref(false)
 const fieldsCache = reactive({})
+const allTemplates = ref([])
+const blockTemplates = computed(() =>
+  allTemplates.value.filter((t) => t.collection_name === selected.value?.collection_name)
+)
 const pageForm = reactive({ title: '', icon: 'Document' })
 const iconList = ['Document', 'User', 'Tickets', 'Grid', 'DataAnalysis', 'Files', 'Setting']
 
@@ -651,6 +797,7 @@ async function load() {
   const [p, m] = await Promise.all([api.page(route.params.id), api.meta()])
   page.value = p
   collections.value = m.collections
+  api.templates().then((list) => (allTemplates.value = list)).catch(() => {})
   blocks.value = p.blocks.map((b) => ({
     ...b,
     config: {
@@ -659,6 +806,8 @@ async function load() {
       orderBy: 'id',
       orderDir: 'desc',
       searchable: true,
+      exportTemplates: [],
+      printTemplates: [],
       selection: true,
       showIndex: false,
       formFields: [],
@@ -732,6 +881,9 @@ const defaultConfig = (type) => {
       actions: [
         { key: 'create', title: '新建', type: 'create', scope: 'toolbar', icon: 'Plus', style: 'primary' },
         { key: 'export', title: '导出', type: 'export', scope: 'toolbar', icon: 'Download' },
+{ key: 'print', title: '打印', type: 'print', scope: 'toolbar', icon: 'Printer' },
+    { key: 'exportAll', title: '全部导出', type: 'exportAll', scope: 'toolbar', icon: 'Download' },
+    { key: 'printAll', title: '全部打印', type: 'printAll', scope: 'toolbar', icon: 'Printer' },
         { key: 'refresh', title: '刷新', type: 'refresh', scope: 'toolbar', icon: 'Refresh' },
         { key: 'edit', title: '编辑', type: 'edit', scope: 'row', style: 'primary' },
         { key: 'delete', title: '删除', type: 'delete', scope: 'row', style: 'danger', confirm: '确定删除该记录？' }
@@ -795,12 +947,18 @@ const ACTION_PRESETS = {
     { key: 'create', title: '新建', type: 'create', scope: 'toolbar', icon: 'Plus', style: 'primary' },
     { key: 'bulkDelete', title: '批量删除', type: 'bulkDelete', scope: 'toolbar', icon: 'Delete', confirm: '确定删除选中的记录？' },
     { key: 'export', title: '导出', type: 'export', scope: 'toolbar', icon: 'Download' },
+{ key: 'print', title: '打印', type: 'print', scope: 'toolbar', icon: 'Printer' },
+    { key: 'exportAll', title: '全部导出', type: 'exportAll', scope: 'toolbar', icon: 'Download' },
+    { key: 'printAll', title: '全部打印', type: 'printAll', scope: 'toolbar', icon: 'Printer' },
     { key: 'refresh', title: '刷新', type: 'refresh', scope: 'toolbar', icon: 'Refresh' },
     { key: 'edit', title: '编辑', type: 'edit', scope: 'row', style: 'primary' },
     { key: 'delete', title: '删除', type: 'delete', scope: 'row', style: 'danger', confirm: '确定删除该记录？' }
   ],
   readonly: [
     { key: 'export', title: '导出', type: 'export', scope: 'toolbar', icon: 'Download' },
+{ key: 'print', title: '打印', type: 'print', scope: 'toolbar', icon: 'Printer' },
+    { key: 'exportAll', title: '全部导出', type: 'exportAll', scope: 'toolbar', icon: 'Download' },
+    { key: 'printAll', title: '全部打印', type: 'printAll', scope: 'toolbar', icon: 'Printer' },
     { key: 'refresh', title: '刷新', type: 'refresh', scope: 'toolbar', icon: 'Refresh' }
   ],
   clear: []
@@ -819,11 +977,25 @@ function openAction(action, index = -1) {
   actionDlg.value = true
 }
 
+const dragIndex = ref(null)
+function dropAction(to) {
+  const list = selected.value?.config?.actions
+  if (!list || dragIndex.value === null || dragIndex.value === to) {
+    dragIndex.value = null
+    return
+  }
+  const [moved] = list.splice(dragIndex.value, 1)
+  list.splice(to, 0, moved)
+  selected.value.config.actions = [...list]
+  dragIndex.value = null
+}
+
 function saveAction(action) {
   if (!selected.value) return
   const list = selected.value.config.actions || (selected.value.config.actions = [])
   if (editingActionIndex.value >= 0) list.splice(editingActionIndex.value, 1, action)
   else list.push(action)
+  selected.value.config.actions = [...list]
   ElMessage.success('操作已保存')
 }
 
@@ -902,6 +1074,9 @@ watch(() => route.params.id, load)
 .field-chip-drag .rm { cursor: pointer; color: var(--text-3); font-size: 12px; flex: 0 0 auto; }
 .field-chip-drag .rm:hover { color: var(--el-color-danger); }
 .field-chip-drag .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92px; }
+.action-row.dragging { opacity: .5; border-style: dashed; }
+.drag-handle { cursor: grab; color: var(--text-3); margin-right: 2px; }
+.action-row[draggable="true"] { cursor: default; }
 .layout-group {
   padding: 8px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px;
   background: var(--panel-2);

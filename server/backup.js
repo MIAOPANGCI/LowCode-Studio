@@ -37,6 +37,24 @@ export async function exportAll() {
   const flows = all('SELECT * FROM sys_flow ORDER BY id')
   const roles = all('SELECT * FROM sys_role ORDER BY id')
 
+  /* 图片/附件存在库里，备份时一并带出（超过 60MB 的先跳过，避免备份文件过大） */
+  const files = []
+  let fileBytes = 0
+  const FILE_LIMIT = 60 * 1024 * 1024
+  for (const f of all('SELECT file_key,name,mime,size,kind,data FROM sys_file ORDER BY id')) {
+    const buf = Buffer.isBuffer(f.data) ? f.data : Buffer.from(f.data || [])
+    if (fileBytes + buf.length > FILE_LIMIT) continue
+    fileBytes += buf.length
+    files.push({
+      key: f.file_key,
+      name: f.name,
+      mime: f.mime,
+      size: f.size,
+      kind: f.kind,
+      base64: buf.toString('base64')
+    })
+  }
+
   const records = {}
   for (const c of collections) {
     try {
@@ -64,6 +82,7 @@ export async function exportAll() {
     shares,
     flows,
     roles,
+    files,
     records
   }
 }
@@ -91,6 +110,7 @@ export async function importAll(payload, { mode = 'replace' } = {}) {
     run('DELETE FROM sys_share')
     run('DELETE FROM sys_flow')
     run('DELETE FROM sys_flow_log')
+    run('DELETE FROM sys_file')
   }
 
   /* 2. 数据源 */
@@ -248,12 +268,27 @@ export async function importAll(payload, { mode = 'replace' } = {}) {
       s.value
     ])
   }
+  /* 附件：先放回 sys_file，模板/记录的 URL 才对得上 */
+  for (const f of payload.files || []) {
+    if (!f?.key || !f.base64) continue
+    const buf = Buffer.from(f.base64, 'base64')
+    run(
+      'INSERT INTO sys_file (file_key,name,mime,size,data,kind,created_by) VALUES (?,?,?,?,?,?,?) ON CONFLICT(file_key) DO UPDATE SET data=excluded.data',
+      [f.key, f.name || 'file', f.mime || 'application/octet-stream', buf.length, buf, f.kind || 'upload', 'backup']
+    )
+  }
   for (const t of payload.templates || []) {
-    run('INSERT INTO sys_export_template (name,collection_name,config) VALUES (?,?,?)', [
-      t.name,
-      t.collection_name,
-      typeof t.config === 'string' ? t.config : JSON.stringify(t.config || {})
-    ])
+    run(
+      'INSERT INTO sys_export_template (name,collection_name,config,xlsx_key,xlsx_rev,xlsx_at) VALUES (?,?,?,?,?,?)',
+      [
+        t.name,
+        t.collection_name,
+        typeof t.config === 'string' ? t.config : JSON.stringify(t.config || {}),
+        t.xlsx_key || '',
+        Number(t.xlsx_rev || 0),
+        t.xlsx_at || null
+      ]
+    )
   }
   for (const s of payload.shares || []) {
     run('INSERT INTO sys_share (page_id,token,expires_at,created_by,enabled) VALUES (?,?,?,?,?)', [
